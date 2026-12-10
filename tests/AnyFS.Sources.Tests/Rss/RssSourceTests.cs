@@ -306,6 +306,21 @@ public class RssSourceTests
         Assert.AreEqual(0, odd.Failures);
     }
 
+    [TestMethod]
+    public async Task ATitleWithCharactersXmlForbidsLeavesThemOutAndTheMountStillLists()
+    {
+        var fake = Fake();
+        fake.Put("/bell.json", Encoding.UTF8.GetBytes("""{"version":"https://jsonfeed.org/version/1.1","title":"News\u0007 \ud800Desk","items":[{"id":"1","title":"Item\u0001","content_text":"x"}]}"""), "application/feed+json");
+        fake.Put("/ref.xml", Encoding.UTF8.GetBytes("<?xml version=\"1.0\"?><rss version=\"2.0\"><channel><title>Wire&#x1;s</title><item><title>One</title><guid>1</guid></item></channel></rss>"), "application/xml");
+        var source = await Start(new RssSettings { Feeds = $"{fake.Base}/bell.json\n{fake.Base}/ref.xml" });
+
+        Assert.IsTrue(source.Feeds.All(f => f.Row.Failures == 0), string.Join("; ", source.Feeds.Select(f => f.Row.Problem)));
+        CollectionAssert.AreEquivalent(new[] { "News Desk", "Wires", "feeds.opml" }, Names(await ListAsync(source, "")));
+        var opml = Opml.Read(await TextAsync(source, "feeds.opml"));
+        Assert.AreEqual(2, opml.Count);
+        Assert.IsNotNull(await source.StatAsync("feeds.opml", CancellationToken.None));
+    }
+
     // --- history -----------------------------------------------------------------------------------------------------
 
     [TestMethod]

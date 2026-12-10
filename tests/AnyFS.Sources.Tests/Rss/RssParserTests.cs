@@ -234,6 +234,19 @@ public class RssParserTests
     }
 
     [TestMethod]
+    public void WhatXmlForbidsIsLeftOutOfTitlesAndOfFeedsOpml()
+    {
+        Assert.AreEqual("News Desk", FeedText.Title("News\u0007 \ud800Desk\uFFFE"));
+        Assert.AreEqual("Emoji \U0001F600 kept", FeedText.Title("Emoji \U0001F600 kept"), "a surrogate pair is kept");
+        Assert.AreEqual("a\tb", FeedText.XmlSafe("a\tb\u0000"));
+
+        // a title held in feeds.db from before titles were cleaned
+        var bytes = Opml.Write("Feeds\u0001", [new Opml.Entry("Group\u0002", "Bell", "Bell\u0007\udc00", "https://feeds.test/a\u0003", null)]);
+        var entry = Opml.Read(Encoding.UTF8.GetString(bytes)).Single();
+        Assert.AreEqual("https://feeds.test/a", entry.Address.AbsoluteUri);
+    }
+
+    [TestMethod]
     public void DurationsAreReadInEachForm()
     {
         Assert.AreEqual(TimeSpan.FromSeconds(90), FeedParser.Duration("90"));

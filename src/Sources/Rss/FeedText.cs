@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Xml;
 
 namespace AnyFS.Sources.Rss;
 
@@ -181,8 +182,56 @@ internal static partial class FeedText
             text = WebUtility.HtmlDecode(text);
         }
 
-        text = string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        text = string.Join(' ', XmlSafe(text).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         return text.Length == 0 ? null : text;
+    }
+
+    /// <summary>
+    /// Text without the characters XML 1.0 forbids (control characters but tab, line feed and carriage return; a surrogate
+    /// without its pair; U+FFFE and U+FFFF), which a feed read leniently can carry and an XmlWriter refuses.
+    /// </summary>
+    public static string XmlSafe(string text)
+    {
+        var first = FirstUnsafe(text);
+        if (first < 0)
+        {
+            return text;
+        }
+
+        var sb = new StringBuilder(text.Length);
+        sb.Append(text, 0, first);
+        for (var i = first; i < text.Length; i++)
+        {
+            var c = text[i];
+            if (char.IsHighSurrogate(c) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
+            {
+                sb.Append(c).Append(text[++i]);
+            }
+            else if (XmlConvert.IsXmlChar(c))
+            {
+                sb.Append(c);
+            }
+        }
+
+        return sb.ToString();
+    }
+
+    private static int FirstUnsafe(string text)
+    {
+        for (var i = 0; i < text.Length; i++)
+        {
+            var c = text[i];
+            if (char.IsHighSurrogate(c) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
+            {
+                i++;
+            }
+            else if (!XmlConvert.IsXmlChar(c))
+            {
+                return i;
+            }
+        }
+
+        return -1;
     }
 
     /// <summary>The text of some HTML: tags out, entities decoded, on one line.</summary>

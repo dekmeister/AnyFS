@@ -85,13 +85,24 @@ internal static class Opml
     /// <summary>One feed in feeds.opml: its group, the folder name it shows as, its title, its address and its site.</summary>
     public sealed record Entry(string? Group, string Text, string? Title, string XmlUrl, string? HtmlUrl);
 
-    /// <summary>feeds.opml: OPML 2.0, UTF-8 without a byte order mark, each group a category outline holding its feeds.</summary>
+    /// <summary>
+    /// feeds.opml: OPML 2.0, UTF-8 without a byte order mark, each group a category outline holding its feeds. What XML
+    /// forbids is left out of every value (a title in feeds.db from before titles were cleaned can still carry it), so one
+    /// feed's title cannot make the file, and the listing that gives its size, fail.
+    /// </summary>
     public static byte[] Write(string title, IReadOnlyList<Entry> entries)
     {
         var body = new XElement("body");
         var groups = new Dictionary<string, XElement>(StringComparer.OrdinalIgnoreCase);
-        foreach (var entry in entries)
+        title = FeedText.XmlSafe(title);
+        foreach (var unsafeEntry in entries)
         {
+            var entry = new Entry(
+                unsafeEntry.Group is { } g ? FeedText.XmlSafe(g) : null,
+                FeedText.XmlSafe(unsafeEntry.Text),
+                unsafeEntry.Title is { } t ? FeedText.XmlSafe(t) : null,
+                FeedText.XmlSafe(unsafeEntry.XmlUrl),
+                unsafeEntry.HtmlUrl is { } h ? FeedText.XmlSafe(h) : null);
             var outline = new XElement("outline",
                 new XAttribute("type", "rss"),
                 new XAttribute("text", entry.Text),

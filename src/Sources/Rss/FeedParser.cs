@@ -416,11 +416,11 @@ internal static class FeedParser
         }
 
         var tags = item.TryGetProperty("tags", out var t) && t.ValueKind == JsonValueKind.Array
-            ? t.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!.Trim()).Where(x => x.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList()
+            ? t.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => StringOf(x).Trim()).Where(x => x.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList()
             : [];
         var id = item.TryGetProperty("id", out var idElement) ? idElement.ValueKind switch
         {
-            JsonValueKind.String => idElement.GetString(),
+            JsonValueKind.String => StringOf(idElement),
             JsonValueKind.Number => idElement.GetRawText(),
             _ => null,
         } : null;
@@ -457,7 +457,64 @@ internal static class FeedParser
     }
 
     private static string? Str(JsonElement element, string name)
-        => element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String && value.GetString() is { } s && !string.IsNullOrWhiteSpace(s) ? s.Trim() : null;
+        => element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String && StringOf(value) is { } s && !string.IsNullOrWhiteSpace(s) ? s.Trim() : null;
+
+    /// <summary>A JSON string's value; an escaped surrogate without its pair (<c>"\ud800"</c>), which the reader refuses, left out.</summary>
+    private static string StringOf(JsonElement value)
+    {
+        try
+        {
+            return value.GetString() ?? "";
+        }
+        catch (InvalidOperationException)
+        {
+            using var mended = JsonDocument.Parse(WithoutLoneSurrogates(value.GetRawText()));
+            return mended.RootElement.GetString() ?? "";
+        }
+    }
+
+    /// <summary>A JSON string literal without its <c>\uXXXX</c> escapes of surrogates that have no pair.</summary>
+    private static string WithoutLoneSurrogates(string raw)
+    {
+        static int Escaped(string s, int at)
+            => at + 6 <= s.Length && s[at] == '\\' && s[at + 1] == 'u'
+                && int.TryParse(s.AsSpan(at + 2, 4), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var code) ? code : -1;
+
+        var sb = new System.Text.StringBuilder(raw.Length);
+        for (var i = 0; i < raw.Length; i++)
+        {
+            if (raw[i] != '\\' || i + 1 >= raw.Length)
+            {
+                sb.Append(raw[i]);
+                continue;
+            }
+
+            var code = Escaped(raw, i);
+            if (code < 0)
+            {
+                sb.Append(raw, i, 2); // another escape, \\ among them: kept whole
+                i++;
+                continue;
+            }
+
+            if (char.IsHighSurrogate((char)code) && char.IsLowSurrogate((char)Math.Max(0, Escaped(raw, i + 6))))
+            {
+                sb.Append(raw, i, 12);
+                i += 11;
+            }
+            else if (!char.IsSurrogate((char)code))
+            {
+                sb.Append(raw, i, 6);
+                i += 5;
+            }
+            else
+            {
+                i += 5; // a surrogate alone: left out
+            }
+        }
+
+        return sb.ToString();
+    }
 
     // --- shared ------------------------------------------------------------------------------------------------------
 
