@@ -245,6 +245,67 @@ public class RssSourceTests
         StringAssert.Contains(source.Feeds.Single().Row.Problem, "larger than 50 MB");
     }
 
+    /// <summary>The network, but a request for <see cref="Path"/> throws what <see cref="Throw"/> makes, as nothing else does.</summary>
+    private sealed class ThrowingHandler() : DelegatingHandler(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+    {
+        public string Path { get; init; } = "";
+
+        public Func<Exception>? Throw { get; set; }
+
+        public int Asked;
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.RequestUri!.AbsolutePath == Path)
+            {
+                Interlocked.Increment(ref Asked);
+                if (Throw is { } make)
+                {
+                    throw make();
+                }
+            }
+
+            return base.SendAsync(request, cancellationToken);
+        }
+    }
+
+    [TestMethod]
+    public async Task AReadThatThrowsWhatNoReadExpectsIsAFailedReadAndWaitsItsBackoff()
+    {
+        var fake = Fake();
+        fake.Serve("rss-plain.xml");
+        fake.Serve("rss-empty.xml", "/odd.xml");
+        var handler = new ThrowingHandler { Path = "/odd.xml", Throw = () => new InvalidOperationException("something no one expected") };
+        var time = new FakeTime();
+        var context = Context();
+        var source = new RssSource(new RssSettings { Feeds = $"{fake.Base}/rss-plain.xml\n{fake.Base}/odd.xml", CheckMinutes = 60 }, handler, time, TimeZoneInfo.Utc, background: false, jitter: false);
+        _cleanup.Add(source);
+        await source.InitialiseAsync(context, CancellationToken.None);
+
+        var rows = source.Feeds.ToDictionary(f => f.Line.Address.AbsolutePath, f => f.Row);
+        Assert.AreEqual(0, rows["/rss-plain.xml"].Failures, "the other feed is read, and the source starts");
+        var odd = rows["/odd.xml"];
+        Assert.AreEqual(1, odd.Failures);
+        Assert.IsNotNull(odd.Checked);
+        Assert.AreEqual(time.GetUtcNow() + TimeSpan.FromHours(2), odd.NextDue, "doubled after a failure");
+        StringAssert.Contains(odd.Problem, "something no one expected");
+        Assert.AreEqual(ComponentHealth.Degraded, context.LastHealth);
+
+        time.Advance(TimeSpan.FromSeconds(5));
+        await source.RefreshDueAsync(CancellationToken.None);
+        Assert.AreEqual(1, handler.Asked, "not asked again before its backoff");
+
+        time.Advance(TimeSpan.FromHours(2));
+        await source.RefreshDueAsync(CancellationToken.None);
+        Assert.AreEqual(2, odd.Failures);
+        Assert.AreEqual(TimeSpan.FromHours(4), odd.Interval, "doubled again");
+
+        handler.Throw = null;
+        time.Advance(TimeSpan.FromHours(4));
+        await source.RefreshDueAsync(CancellationToken.None);
+        Assert.AreEqual(0, odd.Failures);
+    }
+
     // --- history -----------------------------------------------------------------------------------------------------
 
     [TestMethod]

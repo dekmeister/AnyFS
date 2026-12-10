@@ -35,6 +35,9 @@ internal static class FeedParser
     private static readonly XNamespace Media = "http://search.yahoo.com/mrss/";
     private static readonly XNamespace Rdf = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 
+    /// <summary>The longest duration believed: past it a feed's figure is a mistake, and no duration is shown.</summary>
+    internal static readonly TimeSpan LongestDuration = TimeSpan.FromDays(7);
+
     public static FeedRead Parse(byte[] bytes, string? mediaType, string? charset, Uri address)
     {
         var (text, _) = FeedText.Decode(bytes, charset);
@@ -405,9 +408,9 @@ internal static class FeedParser
                     enclosures.Add(enclosure);
                 }
 
-                if (duration is null && a.TryGetProperty("duration_in_seconds", out var d) && d.ValueKind == JsonValueKind.Number && d.TryGetDouble(out var seconds) && seconds > 0)
+                if (duration is null && a.TryGetProperty("duration_in_seconds", out var d) && d.ValueKind == JsonValueKind.Number && d.TryGetDouble(out var seconds))
                 {
-                    duration = TimeSpan.FromSeconds(Math.Round(seconds));
+                    duration = Seconds(Math.Round(seconds));
                 }
             }
         }
@@ -527,6 +530,10 @@ internal static class FeedParser
             seconds = seconds * 60 + n;
         }
 
-        return seconds > 0 ? TimeSpan.FromSeconds(Math.Floor(seconds)) : null;
+        return Seconds(Math.Floor(seconds));
     }
+
+    /// <summary>A duration of so many seconds, where that is more than none and no more than <see cref="LongestDuration"/>.</summary>
+    private static TimeSpan? Seconds(double seconds)
+        => double.IsFinite(seconds) && seconds > 0 && seconds <= LongestDuration.TotalSeconds ? TimeSpan.FromSeconds(seconds) : null;
 }

@@ -242,4 +242,24 @@ public class RssParserTests
         Assert.IsNull(FeedParser.Duration("soon"));
         Assert.IsNull(FeedParser.Duration("0"));
     }
+
+    [TestMethod]
+    public void ADurationTooLargeToBelieveIsNoDurationAndTheFeedIsStillRead()
+    {
+        Assert.IsNull(FeedParser.Duration("99999999999999"), "past what a TimeSpan holds");
+        Assert.IsNull(FeedParser.Duration("1e400"), "infinite");
+        Assert.IsNull(FeedParser.Duration("999:00:00"), "past a week");
+        Assert.AreEqual(FeedParser.LongestDuration, FeedParser.Duration("168:00:00"), "a week exactly");
+
+        var rss = (FeedRead.Feed)FeedParser.Parse(Encoding.UTF8.GetBytes(
+            "<?xml version=\"1.0\"?><rss version=\"2.0\" xmlns:itunes=\"http://www.itunes.com/dtds/podcast-1.0.dtd\"><channel><title>Long</title>"
+            + "<item><title>Endless</title><guid>e1</guid><enclosure url=\"https://feeds.test/e1.mp3\" type=\"audio/mpeg\"/>"
+            + "<itunes:duration>99999999999999</itunes:duration></item></channel></rss>"), null, null, Address);
+        Assert.IsNull(rss.Data.Items.Single().Duration);
+
+        var json = (FeedRead.Feed)FeedParser.Parse(Encoding.UTF8.GetBytes(
+            "{\"version\":\"https://jsonfeed.org/version/1.1\",\"title\":\"Long\",\"items\":[{\"id\":\"e1\",\"content_text\":\"x\","
+            + "\"attachments\":[{\"url\":\"https://feeds.test/e1.mp3\",\"mime_type\":\"audio/mpeg\",\"duration_in_seconds\":1e20}]}]}"), "application/feed+json", null, Address);
+        Assert.IsNull(json.Data.Items.Single().Duration);
+    }
 }

@@ -293,8 +293,33 @@ public sealed class RssSource : SourceBase, ICountable
         }
     }
 
-    /// <summary>One read of a feed, and what follows from it: its items merged, its next read set, its folder made again.</summary>
+    /// <summary>
+    /// One read of a feed, and what follows from it: its items merged, its next read set, its folder made again. Whatever
+    /// goes wrong that the read does not expect (a body that will not decompress, a figure too large, the store) is a
+    /// failed read like any other, so the feed is asked again after the usual wait and the tile says it is failing.
+    /// </summary>
     private async Task<bool> ReadAsync(FeedState feed, CancellationToken ct)
+    {
+        try
+        {
+            return await ReadOnceAsync(feed, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested))
+        {
+            Logger.LogWarning(ex, "rss: reading {Address} went wrong", feed.Row.Address);
+            var now = Now;
+            lock (_gate)
+            {
+                feed.Row.Checked = now;
+                Failed(feed.Row, $"reading it went wrong ({ex.Message})");
+                Settle(feed, now, null, null);
+            }
+
+            return true;
+        }
+    }
+
+    private async Task<bool> ReadOnceAsync(FeedState feed, CancellationToken ct)
     {
         var row = feed.Row;
         var from = feed.ReadFrom;
@@ -376,17 +401,33 @@ public sealed class RssSource : SourceBase, ICountable
                     break;
             }
 
-            Schedule(row, now, asked, askedBy);
-            if (row.Problem is { } problem && row.Failures > 0)
-            {
-                row.Problem = $"the last {(row.Failures == 1 ? "check" : $"{row.Failures} checks")} failed ({problem}); checking again at {RssDocuments.Date(row.NextDue!.Value, _zone)}";
-            }
-
-            Store.Save(row);
-            Changed(feed);
+            Settle(feed, now, asked, askedBy);
         }
 
         return true;
+    }
+
+    /// <summary>After a read, good or failed: its next read set, its problem worded, the row saved, its folder made again. Under the lock.</summary>
+    private void Settle(FeedState feed, DateTimeOffset now, TimeSpan? asked, string? askedBy)
+    {
+        var row = feed.Row;
+        Schedule(row, now, asked, askedBy);
+        if (row.Problem is { } problem && row.Failures > 0)
+        {
+            row.Problem = $"the last {(row.Failures == 1 ? "check" : $"{row.Failures} checks")} failed ({problem}); checking again at {RssDocuments.Date(row.NextDue!.Value, _zone)}";
+        }
+
+        try
+        {
+            Store.Save(row);
+        }
+        catch (Exception ex)
+        {
+            // held in memory still: the next read saves it, and the folder shows what was read meanwhile
+            Logger.LogWarning(ex, "rss: {Address} could not be saved to feeds.db", row.Address);
+        }
+
+        Changed(feed);
     }
 
     private void Failed(FeedRow row, string problem)

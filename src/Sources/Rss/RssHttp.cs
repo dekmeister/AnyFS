@@ -206,6 +206,11 @@ internal sealed class RssHttp : IDisposable
         {
             return new Fetched.Failed(Plain(ex), null);
         }
+        catch (InvalidDataException ex)
+        {
+            // gzip, deflate or brotli that will not decompress
+            return new Fetched.Failed($"the answer could not be decompressed ({ex.Message})", null);
+        }
         catch (IOException ex)
         {
             return new Fetched.Failed($"the answer broke off ({ex.Message})", null);
