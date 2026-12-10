@@ -55,6 +55,9 @@
   <Folder Name="/src/Sources/Outlook/">
     <Project Path="src/Sources/Outlook/AnyFS.Sources.Outlook.csproj" />
   </Folder>
+  <Folder Name="/src/Sources/Rss/">
+    <Project Path="src/Sources/Rss/AnyFS.Sources.Rss.csproj" />
+  </Folder>
   <Folder Name="/src/Sources/SharePoint/">
     <Project Path="src/Sources/SharePoint/AnyFS.Sources.SharePoint.csproj" />
   </Folder>

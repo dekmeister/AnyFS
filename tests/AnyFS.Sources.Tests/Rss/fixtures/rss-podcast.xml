@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+<channel>
+  <title>The Example Show</title>
+  <link>https://show.example.com/</link>
+  <description>A podcast made for tests.</description>
+  <itunes:author>Example Media</itunes:author>
+  <itunes:image href="{{base}}/cover.jpg"/>
+  <language>en</language>
+  <item>
+    <title>Episode three: plausible but wrong</title>
+    <guid isPermaLink="false">ep-3</guid>
+    <pubDate>Wed, 09 Dec 2026 20:00:00 +0000</pubDate>
+    <itunes:season>2</itunes:season>
+    <itunes:episode>3</itunes:episode>
+    <itunes:duration>1:02:03</itunes:duration>
+    <description>&lt;p&gt;The third episode.&lt;/p&gt;</description>
+    <enclosure url="{{base}}/media/ep3.mp3" length="40000" type="audio/mpeg"/>
+  </item>
+  <item>
+    <title>Episode two: two formats and notes</title>
+    <guid isPermaLink="false">ep-2</guid>
+    <pubDate>Wed, 02 Dec 2026 20:00:00 +0000</pubDate>
+    <itunes:duration>62:03</itunes:duration>
+    <description>Second.</description>
+    <enclosure url="{{base}}/media/ep2.mp3" length="0" type="audio/mpeg"/>
+    <enclosure url="{{base}}/media/ep2.m4a" length="1" type="audio/x-m4a"/>
+    <enclosure url="{{base}}/media/show-notes.pdf" type="application/pdf"/>
+  </item>
+  <item>
+    <title>Episode one</title>
+    <guid isPermaLink="false">ep-1</guid>
+    <pubDate>Wed, 25 Nov 2026 20:00:00 +0000</pubDate>
+    <itunes:duration>3723</itunes:duration>
+    <description>First.</description>
+    <enclosure url="{{base}}/media/ep1.mp3" type="audio/mpeg"/>
+  </item>
+  <item>
+    <title>Episode zero: gone</title>
+    <guid isPermaLink="false">ep-0</guid>
+    <pubDate>Wed, 18 Nov 2026 20:00:00 +0000</pubDate>
+    <enclosure url="{{base}}/media/gone.mp3" length="123456" type="audio/mpeg"/>
+  </item>
+</channel>
+</rss>

@@ -1,0 +1,3 @@
+# The feeds are bytes on purpose (wrong encodings, a byte order mark after blank lines, control characters): no
+# line-end conversion, on any machine.
+* -text

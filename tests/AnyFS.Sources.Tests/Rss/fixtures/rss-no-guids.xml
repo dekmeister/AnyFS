@@ -1,0 +1,7 @@
+<?xml version="1.0"?>
+<rss version="2.0"><channel><title>No guids</title><link>https://example.com/</link>
+<item><title>By link</title><link>https://example.com/a</link><pubDate>Tue, 01 Dec 2026 00:00:00 GMT</pubDate></item>
+<item><title>Neither</title><pubDate>Tue, 01 Dec 2026 00:00:00 GMT</pubDate><description>No link, no guid.</description></item>
+<item><title>Repeated</title><guid>same</guid><description>first</description></item>
+<item><title>Repeated again</title><guid>same</guid><description>second</description></item>
+</channel></rss>

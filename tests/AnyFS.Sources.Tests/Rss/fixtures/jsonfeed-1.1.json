@@ -1,0 +1,11 @@
+{
+  "version": "https://jsonfeed.org/version/1.1",
+  "title": "JSON Podcast",
+  "home_page_url": "https://json.example.com/",
+  "icon": "https://json.example.com/icon.png",
+  "authors": [{"name": "First"}, {"name": "Second"}],
+  "items": [
+    {"id": "ep1", "title": "JSON episode", "content_text": "Listen.", "date_published": "2026-12-10T05:00:00Z",
+     "attachments": [{"url": "https://json.example.com/ep1.m4a", "mime_type": "audio/x-m4a", "size_in_bytes": 123456, "duration_in_seconds": 600}]}
+  ]
+}

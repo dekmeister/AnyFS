@@ -13,6 +13,7 @@ using AnyFS.Sources.Atlassian.Jira;
 using AnyFS.Sources.GitLab;
 using AnyFS.Sources.Mirror;
 using AnyFS.Sources.Outlook;
+using AnyFS.Sources.Rss;
 using AnyFS.Sources.SharePoint;
 using AnyFS.Sources.Sshfs;
 using AnyFS.Sources.Teams;
@@ -38,6 +39,7 @@ public static class BuiltIns
         registry.AddBuiltIn(new BitbucketPlugin());
         registry.AddBuiltIn(new BambooPlugin());
         registry.AddBuiltIn(new ArtifactoryPlugin());
+        registry.AddBuiltIn(new RssPlugin());
         registry.AddBuiltIn(new WinFspMountProvider());
         registry.AddBuiltIn(new FuseMountProvider());
         registry.AddBuiltIn(new SmbMountProvider());

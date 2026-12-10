@@ -207,6 +207,18 @@ access token, which the setup writes to `provisioning/artifactory/secrets/tester
 (the tester, `art_user`, and its password in settings.yml) add the other sign-ins. One of them puts and deletes files in
 `anyfs-scratch-local`, the one repository the tester may write to. There are no E2E rows for it.
 
+The RSS and podcasts source's tests run against hand-written feeds in `tests/AnyFS.Sources.Tests/Rss/fixtures/`, one
+fault of real feeds to each (their [README](../tests/AnyFS.Sources.Tests/Rss/README.md) lists them; a `.gitattributes`
+there keeps their bytes), served by `tests/AnyFS.Sources.Tests/Rss/FakeFeeds.cs`, an `HttpListener` on 127.0.0.1:
+validators and 304, ranges or none (`Ranges`), redirect chains and loops, 404, 410, 429 and 503 with `Retry-After`,
+`Cache-Control: max-age`, and an ad-inserting podcast host (`AdInsertion`), whose each redirect leads to the next of its
+`Variants`, each of another length, at a signed address that lapses (`VariantLasts`, by its clock `Now`). The source is
+made with `background: false` and a `FakeTime`, and the tests call `RefreshDueAsync` and `ProbePendingAsync` themselves.
+One test reads `fixtures/tone.mp3` with ffprobe through the HTTP mount (inconclusive where ffprobe is not on the path).
+There is no lab for it: `RssLiveTests` read three public feeds when `ANYFS_TEST_RSS_PUBLIC=1` is set (the Arch Wiki's
+recent changes as Atom from its API, WordPress.org News, which `ANYFS_TEST_RSS_WORDPRESS` replaces with another
+WordPress site's feed, and BBC In Our Time), and assert shapes, not contents.
+
 ## Publish
 
 ```
@@ -296,6 +308,8 @@ src/Sources/Outlook      the Outlook source: a mailbox as folders, from a PST or
                          through Outlook on the web's session, or an Exchange server over EWS with a Windows account
 src/Sources/Teams        the Teams source: an account's teams, channels, chats and their files, read-only, over Microsoft's
                          own Teams services with the tokens the Teams web client mints in a browser of AnyFS's own
+src/Sources/Rss          the RSS and podcasts source: public feeds (RSS 2.0, Atom, JSON Feed) as folders of Markdown,
+                         episodes as files read in ranges, items kept in SQLite between starts
 src/Mounts/WinFsp        the WinFsp mount (Windows)
 src/Mounts/Smb           the SMB mount: LibSmb serving each collection as a share, one server per address and port
 src/Mounts/Fuse          the FUSE mount (Linux)

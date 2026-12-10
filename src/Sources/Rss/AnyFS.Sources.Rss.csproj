@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>AnyFS.Sources.Rss</AssemblyName>
+    <RootNamespace>AnyFS.Sources.Rss</RootNamespace>
+  </PropertyGroup>
+  <!-- The RSS and podcasts source (spec 7.14): RSS 2.0, Atom 1.0 and JSON Feed over HttpClient, System.Xml and
+       System.Text.Json directly; what it has seen kept in SQLite (Microsoft.Data.Sqlite, through the SDK). -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\AnyFS.Sdk\AnyFS.Sdk.csproj" />
+    <!-- HtmlMarkdown, MemoryFile, ResponseStream -->
+    <ProjectReference Include="..\Common\AnyFS.Sources.Common.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- an item's links resolved before its HTML is converted; a page searched for the feeds it links to -->
+    <PackageReference Include="AngleSharp" />
+  </ItemGroup>
+  <ItemGroup>
+    <Using Include="AnyFS.Sources.Common" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- the type's icon (OpenIcon): the generic feed symbol, drawn for AnyFS, not anyone's logo -->
+    <EmbeddedResource Include="Assets\rss.png" LogicalName="rss.png" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="AnyFS.Sources.Tests" />
+  </ItemGroup>
+</Project>

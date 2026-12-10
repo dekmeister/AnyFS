@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="ISO-8859-1"?>
+<opml version="1.0"><head><title>Reader export</title></head><body>
+<outline text="Plain Example" title="Plain Example" type="rss" xmlUrl="https://blog.example.com/feed.xml" htmlUrl="https://blog.example.com/"/>
+<outline title="Only a title" type="rss" xmlUrl="https://two.example.com/rss"/>
+</body></opml>

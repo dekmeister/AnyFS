@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:dc="http://purl.org/dc/elements/1.1/">
+<channel>
+  <title>Plain Example</title>
+  <link>https://blog.example.com/</link>
+  <description>&lt;p&gt;A blog about &lt;b&gt;examples&lt;/b&gt;.&lt;/p&gt;</description>
+  <language>en-au</language>
+  <ttl>120</ttl>
+  <lastBuildDate>Thu, 10 Dec 2026 05:00:00 +1100</lastBuildDate>
+  <item>
+    <title>Second post</title>
+    <link>https://blog.example.com/2026/12/second</link>
+    <guid isPermaLink="true">https://blog.example.com/2026/12/second</guid>
+    <pubDate>Thu, 10 Dec 2026 05:00:00 +1100</pubDate>
+    <dc:creator>Jane Writer</dc:creator>
+    <category>News</category>
+    <category>Examples</category>
+    <comments>https://blog.example.com/2026/12/second#comments</comments>
+    <description>A short summary.</description>
+    <content:encoded><![CDATA[<p>The <strong>full</strong> text, with <a href="/about">a relative link</a> and <img src="images/pic.png" alt="a picture">.</p><script>alert(1)</script>]]></content:encoded>
+  </item>
+  <item>
+    <title>First post</title>
+    <link>https://blog.example.com/2026/12/first</link>
+    <guid>https://blog.example.com/2026/12/first</guid>
+    <pubDate>Mon, 07 Dec 2026 09:30:00 +1100</pubDate>
+    <description>&lt;p&gt;Only a description here.&lt;/p&gt;</description>
+  </item>
+  <item>
+    <title>Old post</title>
+    <link>https://blog.example.com/2026/11/old</link>
+    <guid>old-post-1</guid>
+    <pubDate>Fri, 20 Nov 2026 12:00:00 GMT</pubDate>
+    <description>The oldest.</description>
+  </item>
+</channel>
+</rss>

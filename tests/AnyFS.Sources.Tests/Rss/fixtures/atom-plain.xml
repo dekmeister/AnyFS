@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xml:lang="en" xml:base="https://atom.example.com/blog/">
+  <title type="text">Atom Example</title>
+  <subtitle type="html">&lt;p&gt;An &lt;em&gt;Atom&lt;/em&gt; feed.&lt;/p&gt;</subtitle>
+  <link rel="alternate" type="text/html" href="https://atom.example.com/"/>
+  <link rel="self" href="https://atom.example.com/feed.atom"/>
+  <id>urn:uuid:feed-1</id>
+  <updated>2026-12-10T05:00:00+11:00</updated>
+  <author><name>Atom Author</name></author>
+  <logo>logo.png</logo>
+  <entry>
+    <title type="html">HTML &lt;em&gt;title&lt;/em&gt; &amp;amp; more</title>
+    <link rel="alternate" href="posts/html"/>
+    <id>urn:uuid:entry-1</id>
+    <published>2026-12-10T05:00:00+11:00</published>
+    <updated>2026-12-10T06:00:00+11:00</updated>
+    <category term="t1" label="Label one"/>
+    <category term="t2"/>
+    <content type="html">&lt;p&gt;See &lt;a href="other"&gt;the other post&lt;/a&gt;.&lt;/p&gt;</content>
+    <link rel="enclosure" href="audio/talk.ogg" type="audio/ogg" length="2048"/>
+  </entry>
+  <entry xml:base="https://elsewhere.example.org/x/">
+    <title type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml">XHTML <b>title</b></div></title>
+    <link href="post"/>
+    <id>urn:uuid:entry-2</id>
+    <updated>2026-12-08T10:00:00Z</updated>
+    <content type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml"><p>Inline <a href="rel">relative</a>.</p></div></content>
+  </entry>
+  <entry>
+    <title>Plain text</title>
+    <id>urn:uuid:entry-3</id>
+    <updated>2026-12-01T10:00:00Z</updated>
+    <summary type="text">Text &lt;not a tag&gt; kept as text.</summary>
+  </entry>
+</feed>

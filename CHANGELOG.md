@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+### Sources
+
+- **RSS and podcasts** (`rss`, spec 7.14): public web feeds, RSS 2.0, Atom 1.0 and JSON Feed 1.0 and 1.1, one to a
+  line in the settings (`address Group/Name`), or imported once from a reader's OPML (its categories as groups). A folder
+  per feed with `feed.md` (where it is, how often it is read and why, what went wrong), each item as `yyyy-MM-dd
+  Title.md` (its address, labels and its body as Markdown), and `feeds.opml` at the root. A podcast's episodes are
+  files beside their Markdown, sized by asking the publisher for one byte of each (an ad-inserting host's lengths are
+  not the feed's), read in ranges from the variant the probe found until its signed address lapses, or copied to the
+  cache once where the host ignores ranges; other formats are linked, attachments are files too, and the cover is
+  `folder.jpg`. Items that leave the feed are kept ("Keep items that leave the feed", with limits by age and count),
+  all of it in SQLite between starts, so a restart lists without the network. Read politely: validators and 304,
+  the feed's ttl or update period and the server's max-age heeded, failures backed off, a few feeds at a time and two
+  to a host. Feeds as they really are: wrong encodings, bare ampersands, HTML's entities, documents cut off, dates in
+  every form, a web page linking to its feed, a feed moved by redirect or `itunes:new-feed-url`; a bot check or a feed
+  gone is said in `feed.md`, and the source is Degraded while any feed can't be read. RSS 1.0 is not read yet.
+  Read-only.
+
 ## 0.3.0 (2026-12-02)
 
 The release notes are in [docs/release-notes/v0.3.0.md](docs/release-notes/v0.3.0.md).

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>Names: a feed / with "quotes"?</title><link>https://example.com/</link>
+<item><title>Q&amp;A: Why? &lt;Because&gt; | "it" *is*</title><guid>n1</guid><pubDate>Thu, 10 Dec 2026 00:00:00 GMT</pubDate></item>
+<item><title>CON</title><guid>n2</guid><pubDate>Thu, 10 Dec 2026 00:00:00 GMT</pubDate></item>
+<item><title>A very long title A very long title A very long title A very long title A very long title A very long title A very long title A very long title A very long title A very long title A very long title A very long title A very long title A very long title A very long title A very long title A very long title </title><guid>n3</guid><pubDate>Thu, 10 Dec 2026 00:00:00 GMT</pubDate></item>
+<item><title>Emoji 🎙️ episode</title><guid>n4</guid><pubDate>Thu, 10 Dec 2026 00:00:00 GMT</pubDate></item>
+<item><title>Update</title><guid>n5</guid><pubDate>Thu, 10 Dec 2026 00:00:00 GMT</pubDate></item>
+<item><title>UPDATE</title><guid>n6</guid><pubDate>Thu, 10 Dec 2026 00:00:00 GMT</pubDate></item>
+<item><title>Update</title><guid>n7</guid><pubDate>Thu, 10 Dec 2026 00:00:00 GMT</pubDate></item>
+<item><guid>n8</guid><pubDate>Thu, 10 Dec 2026 00:00:00 GMT</pubDate><description>&lt;p&gt;An item with no title but a body that goes on for long enough to be cut somewhere sensible.&lt;/p&gt;</description></item>
+<item><guid>n9</guid><pubDate>Thu, 10 Dec 2026 00:00:00 GMT</pubDate></item>
+<item><title>No date</title><guid>n10</guid></item>
+<item><title>Ends with a dot.</title><guid>n11</guid><pubDate>Thu, 10 Dec 2026 00:00:00 GMT</pubDate></item>
+<item><title>Version 1.2</title><guid>n12</guid><pubDate>Thu, 10 Dec 2026 00:00:00 GMT</pubDate></item>
+<item><title>Version 1.2</title><guid>n13</guid><pubDate>Thu, 10 Dec 2026 00:00:00 GMT</pubDate></item>
+</channel></rss>

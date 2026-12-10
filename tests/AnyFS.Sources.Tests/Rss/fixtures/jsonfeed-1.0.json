@@ -1,0 +1,10 @@
+{
+  "version": "https://jsonfeed.org/version/1",
+  "title": "JSON One",
+  "home_page_url": "https://json.example.com/",
+  "author": {"name": "Old Author"},
+  "items": [
+    {"id": "1", "url": "https://json.example.com/1", "title": "HTML item", "content_html": "<p>Hello <b>world</b></p>", "date_published": "2026-12-10T05:00:00+11:00", "tags": ["a", "b"]},
+    {"id": 2, "content_text": "A text-only item with no title.", "date_published": "2026-12-09T05:00:00Z"}
+  ]
+}

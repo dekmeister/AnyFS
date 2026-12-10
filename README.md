@@ -27,6 +27,9 @@ Systems Engineering repos:
 * DOORS (TBC)
 * Cameo (TBC)
 
+The web:
+* RSS and podcasts: RSS 2.0, Atom and JSON Feed, with episodes as audio and video files
+
 Of these, SharePoint can be written to; the rest are read-only.
 
 Sources sign in the way your organisation allows: through your own browser (no app registration needed), a Windows account, an app registration, an access token, or a user name and password, in the US Government cloud (GCC High) too.

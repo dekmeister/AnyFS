@@ -26,8 +26,15 @@
     <ProjectReference Include="..\..\src\Sources\Teams\AnyFS.Sources.Teams.csproj" />
     <ProjectReference Include="..\..\src\Sources\Atlassian\AnyFS.Sources.Atlassian.csproj" />
     <ProjectReference Include="..\..\src\Sources\Artifactory\AnyFS.Sources.Artifactory.csproj" />
+    <ProjectReference Include="..\..\src\Sources\Rss\AnyFS.Sources.Rss.csproj" />
+    <!-- the RSS source's episode served through an HTTP mount, for ffprobe to read -->
+    <ProjectReference Include="..\..\src\Mounts\Http\AnyFS.Mounts.Http.csproj" />
     <ProjectReference Include="..\fixtures\MakeTree\MakeTree.csproj" />
     <ProjectReference Include="..\fixtures\SharePointSignIn\SharePointSignIn.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- the RSS source's fixtures: hand-written feeds, each copying one fault seen in real ones (Rss/README.md) -->
+    <None Include="Rss\fixtures\**\*" Link="fixtures\rss\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <!-- the Outlook source's tests read LibOutlook's PST fixtures (tests/LibOutlook.Tests/fixtures/README.md) -->

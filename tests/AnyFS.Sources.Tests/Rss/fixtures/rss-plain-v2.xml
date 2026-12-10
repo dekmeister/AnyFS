@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:dc="http://purl.org/dc/elements/1.1/">
+<channel>
+  <title>Plain Example (renamed)</title>
+  <link>https://blog.example.com/</link>
+  <description>A blog about examples.</description>
+  <item>
+    <title>Third post</title>
+    <link>https://blog.example.com/2026/12/third</link>
+    <guid>https://blog.example.com/2026/12/third</guid>
+    <pubDate>Fri, 11 Dec 2026 08:00:00 +1100</pubDate>
+    <description>New.</description>
+  </item>
+  <item>
+    <title>Second post, retitled</title>
+    <link>https://blog.example.com/2026/12/second</link>
+    <guid isPermaLink="true">https://blog.example.com/2026/12/second</guid>
+    <pubDate>Thu, 10 Dec 2026 05:00:00 +1100</pubDate>
+    <description>Edited text.</description>
+  </item>
+  <item>
+    <title>First post</title>
+    <link>https://blog.example.com/2026/12/first</link>
+    <guid>https://blog.example.com/2026/12/first</guid>
+    <pubDate>Mon, 07 Dec 2026 09:30:00 +1100</pubDate>
+    <description>&lt;p&gt;Only a description here.&lt;/p&gt;</description>
+  </item>
+</channel>
+</rss>

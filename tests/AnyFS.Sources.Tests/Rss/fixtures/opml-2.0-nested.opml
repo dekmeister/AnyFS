@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<opml version="2.0"><head><title>Nested</title></head><body>
+<outline text="Linux">
+  <outline text="Arch Wiki" type="rss" xmlUrl="https://wiki.archlinux.org/api.php?action=feedrecentchanges&amp;feedformat=atom"/>
+  <outline text="Distros">
+    <outline text="Debian / News" type="rss" xmlUrl="https://www.debian.org/News/news"/>
+  </outline>
+  <outline text="Arch Wiki again" type="rss" xmlUrl="https://wiki.archlinux.org/api.php?action=feedrecentchanges&amp;feedformat=atom"/>
+</outline>
+<outline text="Podcasts">
+  <outline text="In Our Time" type="rss" xmlUrl="itpc://podcasts.files.bbci.co.uk/b006qykl.rss"/>
+  <outline text="Relative" type="rss" xmlUrl="/feed.xml"/>
+  <outline text="A file" type="rss" xmlUrl="file:///home/someone/feed.xml"/>
+  <outline text="Not a feed"/>
+</outline>
+<outline text="Top level" type="rss" xmlUrl="https://top.example.com/feed"/>
+</body></opml>
