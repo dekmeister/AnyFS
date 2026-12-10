@@ -174,5 +174,10 @@ public class RssNamesTests
         Assert.IsTrue(messages.Any(m => m.Contains("between 1 and 16", StringComparison.Ordinal)));
         Assert.IsTrue(messages.Any(m => m.Contains("no such file", StringComparison.Ordinal)));
         StringAssert.Contains(plugin.Validate(new RssSettings()).Single().Message, "at least one feed");
+
+        var forget = plugin.Validate(new RssSettings { Feeds = "https://ok.test/", ForgetDays = 99_999_999 }).Single();
+        Assert.AreEqual(nameof(RssSettings.ForgetDays), forget.Property);
+        StringAssert.Contains(forget.Message, "0 keeps them for ever");
+        Assert.AreEqual(0, plugin.Validate(new RssSettings { Feeds = "https://ok.test/", ForgetDays = RssSettings.MostForgetDays }).Count());
     }
 }

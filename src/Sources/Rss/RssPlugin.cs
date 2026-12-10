@@ -145,9 +145,9 @@ public sealed class RssPlugin : ISourcePlugin, IValidatable, ITestable
             yield return new ValidationMessage("Feeds at a time must be between 1 and 16.", nameof(RssSettings.FeedsAtATime));
         }
 
-        if (s.ForgetDays < 0)
+        if (s.ForgetDays is < 0 or > RssSettings.MostForgetDays)
         {
-            yield return new ValidationMessage("Forget kept items after must be 0 (never) or more days.", nameof(RssSettings.ForgetDays));
+            yield return new ValidationMessage($"Forget kept items after must be between 0 and {RssSettings.MostForgetDays} days; 0 keeps them for ever.", nameof(RssSettings.ForgetDays));
         }
 
         if (s.MaxItemsPerFeed < 0)

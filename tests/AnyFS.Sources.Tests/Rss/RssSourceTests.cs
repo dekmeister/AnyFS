@@ -380,6 +380,28 @@ public class RssSourceTests
     }
 
     [TestMethod]
+    public async Task AForgetSettingPastWhatATimeSpanHoldsStillReadsAFeedWithKeptItems()
+    {
+        var fake = Fake();
+        fake.Serve("rss-plain.xml");
+        var time = new FakeTime();
+        // a settings file edited by hand: Validate is not asked
+        var source = await Start(new RssSettings { Feeds = $"{fake.Base}/rss-plain.xml", ForgetDays = 99_999_999 }, time: time);
+        fake.Change("/rss-plain.xml", FakeFeeds.Fixture("rss-plain-v2.xml", fake.Base));
+        time.Advance(TimeSpan.FromHours(3));
+        await source.RefreshDueAsync(CancellationToken.None);
+
+        var feed = source.Feeds.Single();
+        Assert.AreEqual(0, feed.Row.Failures, feed.Row.Problem);
+        CollectionAssert.Contains(Names(await ListAsync(source, "Plain Example")), "2026-12-11 Third post.md", "the new item is read");
+        Assert.IsTrue(feed.Items.Any(i => !i.InFeed), "and the one that left is kept");
+
+        time.Advance(TimeSpan.FromHours(3));
+        await source.RefreshDueAsync(CancellationToken.None);
+        Assert.AreEqual(0, feed.Row.Failures, "a read with an item already kept");
+    }
+
+    [TestMethod]
     public async Task ARestartServesEverythingFromTheStoreWithTheServerGone()
     {
         var fake = new FakeFeeds();

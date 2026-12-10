@@ -151,4 +151,10 @@ public sealed class RssSettings
     internal TimeSpan Interval => TimeSpan.FromMinutes(Math.Max(CheckMinutes, (int)LeastInterval.TotalMinutes));
 
     internal int AtATime => Math.Clamp(FeedsAtATime, 1, 16);
+
+    /// <summary>The most "Forget kept items after" takes: a hundred years (0 already keeps them for ever).</summary>
+    internal const int MostForgetDays = 36_500;
+
+    /// <summary>How long a kept item is kept: none where it is kept for ever, and no more than <see cref="MostForgetDays"/>, whatever the settings file says.</summary>
+    internal TimeSpan? ForgetAfter => ForgetDays > 0 ? TimeSpan.FromDays(Math.Min(ForgetDays, MostForgetDays)) : null;
 }

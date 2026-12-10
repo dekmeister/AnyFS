@@ -620,9 +620,9 @@ public sealed class RssSource : SourceBase, ICountable
     {
         var gone = feed.Items.Where(i => !i.InFeed && !going.Contains(i)).OrderBy(i => i.Head.Published ?? i.FirstSeen).ToList();
         var pruned = new List<ItemRow>();
-        if (_settings.ForgetDays > 0)
+        if (_settings.ForgetAfter is { } forgetAfter)
         {
-            pruned.AddRange(gone.Where(i => now - (i.Head.Published ?? i.FirstSeen) > TimeSpan.FromDays(_settings.ForgetDays)));
+            pruned.AddRange(gone.Where(i => now - (i.Head.Published ?? i.FirstSeen) > forgetAfter));
         }
 
         if (_settings.MaxItemsPerFeed > 0)
