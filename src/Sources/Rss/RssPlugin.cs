@@ -189,8 +189,28 @@ public sealed class RssPlugin : ISourcePlugin, IValidatable, ITestable
 
     private static async Task<(bool Good, string Text)> TestOneAsync(RssHttp http, Uri address, CancellationToken ct)
     {
-        var fetched = await http.FetchFeedAsync(address, null, null, null, ct).ConfigureAwait(false);
-        return fetched switch
+        try
+        {
+            var fetched = await http.FetchFeedAsync(address, null, null, null, ct).ConfigureAwait(false);
+
+            // a page linking to one feed: the source reads that feed, so the test does too
+            if (fetched is Fetched.Read { What: FeedRead.Page { Feeds: [var only], BotCheck: false } })
+            {
+                var (good, text) = Said(only, await http.FetchFeedAsync(only, null, null, null, ct).ConfigureAwait(false));
+                return (good, $"{address} is a web page; it links to the feed {only.AbsoluteUri}, which is read instead. "
+                    + (good ? "Putting that address in the settings saves a request each time. " : "") + text);
+            }
+
+            return Said(address, fetched);
+        }
+        catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested))
+        {
+            return (false, $"{address}: reading it went wrong ({ex.Message}).");
+        }
+    }
+
+    private static (bool Good, string Text) Said(Uri address, Fetched fetched)
+        => fetched switch
         {
             Fetched.Read { What: FeedRead.Feed { Data: var data } } => (true, $"{address.Host}: {data.Title ?? "(untitled)"}, {data.Format}{(data.Podcast ? " podcast" : "")}, {data.Items.Count} items."),
             Fetched.Read { What: FeedRead.Page { BotCheck: true } } => (false, $"{address}: the site answered with a bot check instead of a feed."),
@@ -201,5 +221,4 @@ public sealed class RssPlugin : ISourcePlugin, IValidatable, ITestable
             Fetched.Failed failed => (false, $"{address}: {failed.Problem}."),
             _ => (true, $"{address}: unchanged."),
         };
-    }
 }

@@ -321,6 +321,23 @@ public class RssSourceTests
         Assert.IsNotNull(await source.StatAsync("feeds.opml", CancellationToken.None));
     }
 
+    [TestMethod]
+    public async Task TestReadsTheFeedAPageLinksToWhereItLinksToOnlyOne()
+    {
+        var fake = Fake();
+        fake.Serve("rss-plain.xml");
+        fake.Serve("page-one-feed.html", "/blog/", "text/html");
+        fake.Serve("page-two-feeds.html", "/two/", "text/html");
+
+        var one = await RssPlugin.TestAsync(new RssSettings { Feeds = $"{fake.Base}/blog/" }, new Progress<string>(), handler: null, CancellationToken.None);
+        Assert.IsTrue(one.Success, one.Message);
+        StringAssert.Contains(one.Message, $"{fake.Base}/rss-plain.xml");
+        StringAssert.Contains(one.Message, "Plain Example, RSS 2.0, 3 items.");
+
+        var two = await RssPlugin.TestAsync(new RssSettings { Feeds = $"{fake.Base}/two/" }, new Progress<string>(), handler: null, CancellationToken.None);
+        Assert.IsFalse(two.Success, "two feeds: which one is the person's to say");
+    }
+
     // --- history -----------------------------------------------------------------------------------------------------
 
     [TestMethod]
