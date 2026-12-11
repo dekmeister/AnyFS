@@ -211,7 +211,7 @@ The RSS and podcasts source's tests run against hand-written feeds in `tests/Any
 fault of real feeds to each (their [README](../tests/AnyFS.Sources.Tests/Rss/README.md) lists them; a `.gitattributes`
 there keeps their bytes), served by `tests/AnyFS.Sources.Tests/Rss/FakeFeeds.cs`, an `HttpListener` on 127.0.0.1:
 validators and 304, ranges or none (`Ranges`), redirect chains and loops, 404, 410, 429 and 503 with `Retry-After`,
-`Cache-Control: max-age`, and an ad-inserting podcast host (`AdInsertion`), whose each redirect leads to the next of its
+`Cache-Control: max-age`, a host that never answers (`Hangs`), and an ad-inserting podcast host (`AdInsertion`), whose each redirect leads to the next of its
 `Variants`, each of another length, at a signed address that lapses (`VariantLasts`, by its clock `Now`). The source is
 made with `background: false` and a `FakeTime`, and the tests call `RefreshDueAsync` and `ProbePendingAsync` themselves.
 One test reads `fixtures/tone.mp3` with ffprobe through the HTTP mount (inconclusive where ffprobe is not on the path).

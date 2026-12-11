@@ -34,7 +34,7 @@ internal sealed record Probed(long? Length, bool Dead, bool RangeIgnored, string
 /// The source's requests (spec 7.14.7): one client, its redirects followed here rather than by the handler, so a permanent
 /// move can be told from a temporary one and an enclosure's last address kept; the Operations tab told of every exchange;
 /// the User-Agent naming AnyFS and nothing of the person. Work in the background (reads of feeds, size probes) goes at most
-/// so many at once, two to a host; a person's reads of an episode wait for neither.
+/// so many at once, two to a host (feeds and size probes each within their own limits); a person's reads of an episode wait for neither.
 /// </summary>
 internal sealed class RssHttp : IDisposable
 {
@@ -44,8 +44,8 @@ internal sealed class RssHttp : IDisposable
     public const int PerHost = 2;
 
     private readonly HttpClient _client;
-    private readonly SemaphoreSlim _all;
-    private readonly ConcurrentDictionary<string, SemaphoreSlim> _hosts = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Pool _feeds;
+    private readonly Pool _probes;
 
     public RssHttp(HttpMessageHandler? inner, IUpstreamWatcher? watcher, int atATime)
     {
@@ -57,17 +57,46 @@ internal sealed class RssHttp : IDisposable
         };
         _client = new HttpClient(UpstreamRequestsHandler.Around(inner, watcher), disposeHandler: true) { Timeout = Timeout.InfiniteTimeSpan };
         _client.DefaultRequestHeaders.UserAgent.ParseAdd(UserAgent);
-        _all = new SemaphoreSlim(atATime, atATime);
+        _feeds = new Pool(atATime);
+        _probes = new Pool(atATime);
+    }
+
+    /// <summary>What background work is for: reading feeds, or asking files' lengths. Each has its own limits, so neither waits on the other.</summary>
+    public enum Lane
+    {
+        Feeds,
+        Probes,
+    }
+
+    /// <summary>A lane's limits: so many at once, two to a host.</summary>
+    private sealed class Pool(int atATime) : IDisposable
+    {
+        public SemaphoreSlim All { get; } = new(atATime, atATime);
+
+        public ConcurrentDictionary<string, SemaphoreSlim> Hosts { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        public void Dispose()
+        {
+            All.Dispose();
+            foreach (var host in Hosts.Values)
+            {
+                host.Dispose();
+            }
+        }
     }
 
     /// <summary>The User-Agent: AnyFS, its version and where to read of it; nothing of the person or the machine.</summary>
     public static string UserAgent { get; } = $"AnyFS/{typeof(RssHttp).Assembly.GetName().Version?.ToString(3) ?? "0"} (+https://github.com/fiddyschmitt/AnyFS)";
 
-    /// <summary>Background work on a host: within the source's limit, and two to a host.</summary>
-    public async Task<T> InBackgroundAsync<T>(Uri address, Func<Task<T>> work, CancellationToken ct)
+    /// <summary>
+    /// Background work on a host: within the source's limit, and two to a host, for its lane. Size probes have their own
+    /// lane, so a host that is slow to answer them, or a long list of them, never holds up a feed's read.
+    /// </summary>
+    public async Task<T> InBackgroundAsync<T>(Uri address, Func<Task<T>> work, CancellationToken ct, Lane lane = Lane.Feeds)
     {
-        var host = _hosts.GetOrAdd(address.Host, _ => new SemaphoreSlim(PerHost, PerHost));
-        await _all.WaitAsync(ct).ConfigureAwait(false);
+        var pool = lane == Lane.Probes ? _probes : _feeds;
+        var host = pool.Hosts.GetOrAdd(address.Host, _ => new SemaphoreSlim(PerHost, PerHost));
+        await pool.All.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             await host.WaitAsync(ct).ConfigureAwait(false);
@@ -82,7 +111,7 @@ internal sealed class RssHttp : IDisposable
         }
         finally
         {
-            _all.Release();
+            pool.All.Release();
         }
     }
 
@@ -313,10 +342,7 @@ internal sealed class RssHttp : IDisposable
     public void Dispose()
     {
         _client.Dispose();
-        _all.Dispose();
-        foreach (var host in _hosts.Values)
-        {
-            host.Dispose();
-        }
+        _feeds.Dispose();
+        _probes.Dispose();
     }
 }

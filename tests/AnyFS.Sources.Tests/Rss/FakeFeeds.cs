@@ -10,7 +10,7 @@ namespace AnyFS.Sources.Tests.Rss;
 /// A feed server on 127.0.0.1 for the RSS source's tests (spec 7.14.9), an <see cref="HttpListener"/> as
 /// <c>FakeSharePoint</c> is: it serves the fixtures (<c>{{base}}</c> in them its own address) and files of any bytes, with
 /// what real servers do and fail to do on demand: validators and 304, ranges or none, redirects (chains, loops), 404,
-/// 410, 429 with Retry-After, a charset that is wrong, and an ad-inserting podcast host whose every new redirect leads to
+/// 410, 429 with Retry-After, a host that never answers, a charset that is wrong, and an ad-inserting podcast host whose every new redirect leads to
 /// another variant of another length behind a signed address that expires. It records every request.
 /// </summary>
 internal sealed class FakeFeeds : IAsyncDisposable
@@ -68,6 +68,9 @@ internal sealed class FakeFeeds : IAsyncDisposable
 
         /// <summary>Each request to it redirects to the next ad variant (<see cref="Variants"/>).</summary>
         public bool AdInsertion { get; set; }
+
+        /// <summary>It never answers: a request waits until the server stops (or the client gives up).</summary>
+        public bool Hangs { get; set; }
     }
 
     /// <summary>The fixtures' folder in the test's output.</summary>
@@ -174,6 +177,20 @@ internal sealed class FakeFeeds : IAsyncDisposable
             {
                 response.StatusCode = 404;
                 response.Close();
+                return;
+            }
+
+            if (resource.Hangs)
+            {
+                try
+                {
+                    await Task.Delay(Timeout.Infinite, _stop.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                }
+
+                response.Abort();
                 return;
             }
 

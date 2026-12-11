@@ -419,6 +419,82 @@ public class RssSourceTests
     }
 
     [TestMethod]
+    public async Task PuttingAMovedFeedsNewAddressInTheSettingsKeepsItsKeptItems()
+    {
+        var fake = Fake();
+        fake.Serve("rss-plain.xml", "/old.xml");
+        fake.Serve("page-one-feed.html", "/blog/", "text/html");
+        fake.Serve("rss-plain.xml");
+        var context = Context();
+        var time = new FakeTime();
+        var first = await StartAsync(new RssSettings { Feeds = $"{fake.Base}/old.xml Moved\n{fake.Base}/blog/ Paged" }, context, time);
+
+        // an item leaves each feed and is kept; then the first moves for good
+        fake.Change("/old.xml", FakeFeeds.Fixture("rss-plain-v2.xml", fake.Base));
+        fake.Change("/rss-plain.xml", FakeFeeds.Fixture("rss-plain-v2.xml", fake.Base));
+        fake.Serve("rss-plain-v2.xml", "/new.xml");
+        fake.Redirect("/old.xml", "/new.xml", 301);
+        time.Advance(TimeSpan.FromHours(3));
+        await first.RefreshDueAsync(CancellationToken.None);
+        var before = first.Feeds.ToDictionary(f => f.Line.Name!, f => f.Row);
+        Assert.AreEqual($"{fake.Base}/new.xml", before["Moved"].MovedTo);
+        Assert.AreEqual($"{fake.Base}/rss-plain.xml", before["Paged"].FoundAt);
+        var kept = await ListAsync(first, "Moved");
+        CollectionAssert.Contains(Names(kept), "2026-11-20 Old post.md");
+        await first.DisposeAsync();
+
+        // as feed.md says: the new addresses in the settings
+        var second = await Start(new RssSettings { Feeds = $"{fake.Base}/new.xml Moved\n{fake.Base}/rss-plain.xml Paged" }, context, time);
+        foreach (var name in new[] { "Moved", "Paged" })
+        {
+            var feed = second.Feeds.Single(f => f.Line.Name == name);
+            Assert.AreEqual(4, feed.Items.Count, $"{name}: its kept item with the rest");
+            Assert.IsTrue(feed.Items.All(i => i.Feed == feed.Row.Address), name);
+            Assert.IsNull(feed.Row.Current, $"{name}: read from the address given");
+            Assert.IsNull(feed.Row.MovedTo, name);
+            Assert.IsNull(feed.Row.FoundAt, name);
+            Assert.IsNotNull(feed.Row.Checked, $"{name}: not new, so not read again at the start");
+            CollectionAssert.Contains(Names(await ListAsync(second, name)), "2026-11-20 Old post.md", name);
+        }
+
+        await second.DisposeAsync();
+        _cleanup.Remove(second);
+        using (var store = new FeedStore(Path.Combine(context.StateDirectory, "feeds.db")))
+        {
+            CollectionAssert.AreEquivalent(new[] { $"{fake.Base}/new.xml", $"{fake.Base}/rss-plain.xml" }, store.Feeds().Select(r => r.Address).ToArray(),
+                "the old addresses are not kept as removed feeds");
+            Assert.AreEqual(8, store.Items().Count);
+        }
+    }
+
+    [TestMethod]
+    public async Task AFeedsAddressChangedFromHttpToHttpsKeepsItsItemsButAnAddressStillListedKeepsItsOwn()
+    {
+        var fake = Fake();
+        fake.Serve("rss-plain.xml");
+        fake.Serve("rss-plain.xml", "/other.xml");
+        var context = Context();
+        var time = new FakeTime();
+        var first = await StartAsync(new RssSettings { Feeds = $"{fake.Base}/rss-plain.xml" }, context, time);
+        fake.Change("/rss-plain.xml", FakeFeeds.Fixture("rss-plain-v2.xml", fake.Base));
+        await first.RefreshDueAsync(CancellationToken.None, all: true);
+        Assert.AreEqual(4, first.Feeds.Single().Items.Count);
+        await first.DisposeAsync();
+
+        // the fake serves http only: the https address is never read in this test, only matched
+        var https = $"https{fake.Base["http".Length..]}/rss-plain.xml";
+        var second = await StartAsync(new RssSettings { Feeds = https }, context, time);
+        Assert.AreEqual(4, second.Feeds.Single().Items.Count, "http to https: the same feed");
+        await second.DisposeAsync();
+
+        // both the old and the new address listed: the old keeps its feed, and the new one starts empty
+        var third = await Start(new RssSettings { Feeds = $"{https}\n{fake.Base}/rss-plain.xml" }, context, time);
+        var rows = third.Feeds.ToDictionary(f => f.Row.Address);
+        Assert.AreEqual(4, rows[https].Items.Count, "known by that address now");
+        Assert.AreEqual(3, rows[$"{fake.Base}/rss-plain.xml"].Items.Count, "a new feed, read afresh at the start: the kept item stays with the other");
+    }
+
+    [TestMethod]
     public async Task ARestartServesEverythingFromTheStoreWithTheServerGone()
     {
         var fake = new FakeFeeds();
@@ -583,6 +659,206 @@ public class RssSourceTests
         var probes = fake.Requests.Count;
         await source.ProbePendingAsync(CancellationToken.None);
         Assert.AreEqual(probes, fake.Requests.Count, "each length is asked once");
+    }
+
+    [TestMethod]
+    public void AFailedProbeIsAskedAgainAfterAnHourDoubledForEachFailureAWeekAtTheMost()
+    {
+        Assert.AreEqual(TimeSpan.FromHours(1), RssSource.ProbeAgain(1));
+        Assert.AreEqual(TimeSpan.FromHours(2), RssSource.ProbeAgain(2));
+        Assert.AreEqual(TimeSpan.FromHours(64), RssSource.ProbeAgain(7));
+        Assert.AreEqual(TimeSpan.FromDays(7), RssSource.ProbeAgain(9));
+        Assert.AreEqual(TimeSpan.FromDays(7), RssSource.ProbeAgain(int.MaxValue));
+    }
+
+    [TestMethod]
+    public async Task AnEpisodeNotOnTheServerYetAppearsWhenItIsAndFailuresBackOff()
+    {
+        var fake = Fake();
+        var feed = Podcast("Late Show", ("Early bird", "Wed, 09 Dec 2026", $"{fake.Base}/media/late.mp3", 1000));
+        fake.Put("/late.xml", feed, "application/xml");
+        var time = new FakeTime();
+        var context = Context();
+        var source = await StartAsync(new RssSettings { Feeds = $"{fake.Base}/late.xml" }, context, time);
+        const string Episode = "2026-12-09 Early bird.mp3";
+
+        // not there yet (404): hidden, and asked again an hour on, then two hours on
+        Assert.AreEqual(1, await source.ProbePendingAsync(CancellationToken.None));
+        Assert.IsTrue(source.Lengths[$"{fake.Base}/media/late.mp3"].Dead);
+        CollectionAssert.DoesNotContain(Names(await ListAsync(source, "Late Show")), Episode);
+        time.Advance(TimeSpan.FromMinutes(59));
+        Assert.AreEqual(0, await source.ProbePendingAsync(CancellationToken.None), "not before its hour");
+        time.Advance(TimeSpan.FromMinutes(1));
+        Assert.AreEqual(1, await source.ProbePendingAsync(CancellationToken.None));
+        Assert.AreEqual(2, source.Lengths[$"{fake.Base}/media/late.mp3"].Failures);
+        time.Advance(TimeSpan.FromHours(1));
+        Assert.AreEqual(0, await source.ProbePendingAsync(CancellationToken.None), "doubled: two hours now");
+
+        // a restart asks a file found not there again straight away
+        await source.DisposeAsync();
+        source = await Start(new RssSettings { Feeds = $"{fake.Base}/late.xml" }, context, time);
+        Assert.AreEqual(1, await source.ProbePendingAsync(CancellationToken.None), "asked again after a restart");
+        Assert.AreEqual(3, source.Lengths[$"{fake.Base}/media/late.mp3"].Failures);
+
+        // it reaches the server: the next probe after the backoff finds it, and the file appears
+        fake.Put("/media/late.mp3", FakeFeeds.Bytes(1234), "audio/mpeg");
+        time.Advance(RssSource.ProbeAgain(3));
+        Assert.AreEqual(1, await source.ProbePendingAsync(CancellationToken.None));
+        var entry = (await ListAsync(source, "Late Show")).Single(e => e.Name == Episode);
+        Assert.AreEqual(1234, entry.Length);
+        Assert.AreEqual(0, source.Lengths[$"{fake.Base}/media/late.mp3"].Failures);
+    }
+
+    [TestMethod]
+    public async Task AFailedProbeIsAskedAgainAtOnceWhenTheFeedChangesTheEnclosure()
+    {
+        var fake = Fake();
+        var url = $"{fake.Base}/media/late.mp3";
+        fake.Put("/late.xml", Podcast("Late Show", ("Early bird", "Wed, 09 Dec 2026", url, 1000)), "application/xml");
+        var time = new FakeTime();
+        var source = await Start(new RssSettings { Feeds = $"{fake.Base}/late.xml" }, time: time);
+        await source.ProbePendingAsync(CancellationToken.None);
+        Assert.IsTrue(source.Lengths[url].Dead);
+
+        fake.Put("/media/late.mp3", FakeFeeds.Bytes(1234), "audio/mpeg");
+        fake.Change("/late.xml", Podcast("Late Show", ("Early bird", "Wed, 09 Dec 2026", url, 1234)));
+        time.Advance(TimeSpan.FromMinutes(1));
+        await source.RefreshDueAsync(CancellationToken.None, all: true);
+        Assert.AreEqual(1, await source.ProbePendingAsync(CancellationToken.None), "the feed's new length: asked again before the hour");
+        Assert.AreEqual(1234, source.Lengths[url].Length);
+    }
+
+    [TestMethod]
+    public async Task FeedsAreReadOnScheduleWhileSizeProbesWaitOnAHostThatNeverAnswers()
+    {
+        var fake = Fake();
+        var episodes = Enumerable.Range(1, 12).Select(i => ($"Episode {i}", "Wed, 09 Dec 2026", $"{fake.Base}/media/{i}.mp3", (long?)1000)).ToArray();
+        fake.Put("/hung.xml", Podcast("Hung Show", episodes), "application/xml");
+        for (var i = 1; i <= 12; i++)
+        {
+            fake.Put($"/media/{i}.mp3", FakeFeeds.Bytes(1000), "audio/mpeg").Hangs = true;
+        }
+
+        fake.Serve("rss-plain.xml");
+        var time = new FakeTime();
+        var source = await Start(new RssSettings { Feeds = $"{fake.Base}/hung.xml\n{fake.Base}/rss-plain.xml", CheckMinutes = 60 }, time: time);
+
+        // a probe pass, as the probe loop runs it, on the same host as both feeds: it hangs
+        using var stop = new CancellationTokenSource();
+        var probing = source.ProbePendingAsync(stop.Token);
+        var stopwatch = Stopwatch.StartNew();
+        while (!fake.Requests.Any(r => r.Path.StartsWith("/media/", StringComparison.Ordinal)) && stopwatch.Elapsed < TimeSpan.FromSeconds(10))
+        {
+            await Task.Delay(50);
+        }
+
+        Assert.IsTrue(fake.Requests.Any(r => r.Path.StartsWith("/media/", StringComparison.Ordinal)), "the probes have started, and hang");
+
+        // both feeds due: read, though the probes hold that host's every probe slot
+        var reads = (Plain: fake.Count("/rss-plain.xml"), Hung: fake.Count("/hung.xml"));
+        time.Advance(TimeSpan.FromHours(3));
+        var refresh = source.RefreshDueAsync(CancellationToken.None);
+        Assert.AreSame(refresh, await Task.WhenAny(refresh, Task.Delay(TimeSpan.FromSeconds(10))), "the reads do not wait on the probes");
+        Assert.AreEqual(2, await refresh);
+        Assert.AreEqual(reads.Plain + 1, fake.Count("/rss-plain.xml"));
+        Assert.AreEqual(reads.Hung + 1, fake.Count("/hung.xml"));
+        Assert.IsFalse(probing.IsCompleted, "the probes are still waiting");
+
+        await stop.CancelAsync();
+        await Assert.ThrowsAsync<OperationCanceledException>(() => probing);
+    }
+
+    [TestMethod]
+    public void AStoreOfTheFirstSchemaGainsTheProbesFailureCount()
+    {
+        var path = Path.Combine(Context().StateDirectory, "feeds.db");
+        using (var db = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={path};Pooling=False"))
+        {
+            db.Open();
+            using var command = db.CreateCommand();
+            command.CommandText = """
+                CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
+                INSERT INTO meta VALUES ('schema', '1');
+                CREATE TABLE lengths (url TEXT PRIMARY KEY, length INTEGER, dead INTEGER NOT NULL DEFAULT 0, probed INTEGER, failed INTEGER);
+                INSERT INTO lengths VALUES ('https://a.test/ok.mp3', 10, 0, 1, NULL), ('https://a.test/dead.mp3', NULL, 1, 1, NULL), ('https://a.test/failed.mp3', NULL, 0, NULL, 1);
+                """;
+            command.ExecuteNonQuery();
+        }
+
+        using var store = new FeedStore(path);
+        var lengths = store.Lengths().ToDictionary(l => l.Url[(l.Url.LastIndexOf('/') + 1)..], l => l.Failures);
+        Assert.AreEqual(0, lengths["ok.mp3"]);
+        Assert.AreEqual(1, lengths["dead.mp3"]);
+        Assert.AreEqual(1, lengths["failed.mp3"]);
+        store.SaveLength(new LengthRow("https://a.test/failed.mp3", null, false, null, DateTimeOffset.UnixEpoch, 2));
+        Assert.AreEqual(2, store.Lengths().Single(l => l.Url.EndsWith("failed.mp3", StringComparison.Ordinal)).Failures);
+    }
+
+    [TestMethod]
+    public async Task ACoverReplacedAtItsAddressIsCorrectedWhenReadAndAskedAgainAfterAWeek()
+    {
+        var fake = Fake();
+        ServePodcast(fake);
+        var time = new FakeTime();
+        var source = await Start(new RssSettings { Feeds = $"{fake.Base}/rss-podcast.xml" }, time: time);
+        await source.ProbePendingAsync(CancellationToken.None);
+        var cover = $"{fake.Base}/cover.jpg";
+        Assert.AreEqual(500, source.Lengths[cover].Length);
+
+        // replaced before its first read: that read is at the length listed, and the length is corrected for the next
+        var bigger = FakeFeeds.Bytes(800, 3);
+        fake.Change("/cover.jpg", bigger);
+        CollectionAssert.AreEqual(bigger[..500], await ReadAsync(source, $"{Show}/folder.jpg"), "the length the reader was told");
+        Assert.AreEqual(800, source.Lengths[cover].Length);
+        Assert.AreEqual(800, (await ListAsync(source, Show)).Single(e => e.Name == "folder.jpg").Length);
+        CollectionAssert.AreEqual(bigger, await ReadAsync(source, $"{Show}/folder.jpg"), "the next open: the new cover whole");
+
+        // replaced again once it is in the cache: a week on, the probe asks its length again
+        fake.Change("/cover.jpg", FakeFeeds.Bytes(900, 4));
+        var asked = fake.Count("/cover.jpg");
+        await source.ProbePendingAsync(CancellationToken.None);
+        Assert.AreEqual(asked, fake.Count("/cover.jpg"), "not before a week");
+        time.Advance(RssSource.CoverAgainAfter);
+        await source.ProbePendingAsync(CancellationToken.None);
+        Assert.AreEqual(asked + 1, fake.Count("/cover.jpg"));
+        Assert.AreEqual(900, source.Lengths[cover].Length);
+        CollectionAssert.AreEqual(FakeFeeds.Bytes(900, 4), await ReadAsync(source, $"{Show}/folder.jpg"));
+
+        // a cover asked again that fails keeps the length it had
+        fake.Status("/cover.jpg", 503);
+        asked = fake.Count("/cover.jpg");
+        time.Advance(RssSource.CoverAgainAfter);
+        await source.ProbePendingAsync(CancellationToken.None);
+        Assert.AreEqual(asked + 1, fake.Count("/cover.jpg"));
+        Assert.AreEqual(900, source.Lengths[cover].Length);
+        CollectionAssert.Contains(Names(await ListAsync(source, Show)), "folder.jpg");
+    }
+
+    [TestMethod]
+    public async Task AStartLetsGoOfTheLengthsOfAddressesNoItemRefersToAnyMore()
+    {
+        var fake = Fake();
+        fake.Put("/rotating.xml", Podcast("Rotating Show", ("Episode", "Wed, 09 Dec 2026", $"{fake.Base}/media/a.mp3?token=1", 1000)), "application/xml");
+        fake.Put("/media/a.mp3", FakeFeeds.Bytes(1000), "audio/mpeg");
+        var context = Context();
+        var time = new FakeTime();
+        var settings = new RssSettings { Feeds = $"{fake.Base}/rotating.xml", KeepHistory = false };
+        var first = await StartAsync(settings, context, time);
+        await first.ProbePendingAsync(CancellationToken.None);
+
+        // the signed address rotates
+        fake.Change("/rotating.xml", Podcast("Rotating Show", ("Episode", "Wed, 09 Dec 2026", $"{fake.Base}/media/a.mp3?token=2", 1000)));
+        await first.RefreshDueAsync(CancellationToken.None, all: true);
+        await first.ProbePendingAsync(CancellationToken.None);
+        CollectionAssert.AreEquivalent(new[] { "token=1", "token=2" }, first.Lengths.Keys.Select(k => k[(k.IndexOf('?') + 1)..]).ToArray());
+        await first.DisposeAsync();
+
+        var second = await Start(settings, context, time);
+        Assert.AreEqual($"{fake.Base}/media/a.mp3?token=2", second.Lengths.Keys.Single(), "only the address an item still has");
+        await second.DisposeAsync();
+        _cleanup.Remove(second);
+        using var store = new FeedStore(Path.Combine(context.StateDirectory, "feeds.db"));
+        Assert.AreEqual($"{fake.Base}/media/a.mp3?token=2", store.Lengths().Single().Url, "and the store's row gone too");
     }
 
     [TestMethod]

@@ -71,8 +71,17 @@ public sealed class RssSource : SourceBase, ICountable
     /// <summary>How long a feed taken out of the settings keeps its items, in case it was a mistake.</summary>
     internal static readonly TimeSpan RemovedKeptFor = TimeSpan.FromDays(30);
 
-    /// <summary>How long after a size probe that failed (not one that found the file gone) it is tried again.</summary>
+    /// <summary>How long after its first failure (or its file not found) a size probe is tried again; doubled for each failure after.</summary>
     internal static readonly TimeSpan ProbeAgainAfter = TimeSpan.FromHours(1);
+
+    /// <summary>The longest a failing size probe is left before it is tried again. It is never given up.</summary>
+    internal static readonly TimeSpan ProbeAgainAtMost = TimeSpan.FromDays(7);
+
+    /// <summary>How long a cover's length is believed before it is asked again: a cover is replaced at the same address, which nothing else would notice.</summary>
+    internal static readonly TimeSpan CoverAgainAfter = TimeSpan.FromDays(7);
+
+    /// <summary>How many files' lengths the probe loop asks in one pass, so newly read episodes are not left behind a long list.</summary>
+    internal const int ProbesPerPass = 50;
 
     private readonly RssSettings _settings;
     private readonly HttpMessageHandler? _handler;
@@ -90,6 +99,8 @@ public sealed class RssSource : SourceBase, ICountable
     private RssHttp? _http;
     private SpoolCache? _spool;
     private Task? _loop;
+    private Task? _probeLoop;
+    private readonly SemaphoreSlim _probeWake = new(0, 1);
     private long _layoutVersion;
     private (long Version, Dictionary<string, Node> Folders, Dictionary<string, IReadOnlyList<Node>> Children)? _layout;
 
@@ -173,17 +184,33 @@ public sealed class RssSource : SourceBase, ICountable
         if (_background)
         {
             _loop = Task.Run(() => LoopAsync(_stopping.Token));
+            _probeLoop = Task.Run(() => ProbeLoopAsync(_stopping.Token));
         }
     }
 
-    /// <summary>The store read into the feeds the settings list; feeds no longer listed marked, and forgotten 30 days on.</summary>
+    /// <summary>
+    /// The store read into the feeds the settings list; feeds no longer listed marked, and forgotten 30 days on. A line no
+    /// feed in the store is known by takes over the feed it is the new address of (<see cref="Successor"/>), its kept items
+    /// with it, so following feed.md's advice to put a moved feed's new address in the settings loses nothing.
+    /// </summary>
     private void Load(IReadOnlyList<FeedLine> lines)
     {
         var now = Now;
         var rows = Store.Feeds().ToDictionary(r => r.Address, StringComparer.Ordinal);
-        foreach (var line in lines)
+        var matched = lines.Select(line => rows.Remove(line.Key, out var held) ? held : null).ToArray();
+        for (var i = 0; i < lines.Count; i++)
         {
-            var row = rows.Remove(line.Key, out var held) ? held : new FeedRow { Address = line.Key };
+            if (matched[i] is null && Successor(lines[i].Key, rows.Values) is { } was)
+            {
+                rows.Remove(was.Address);
+                matched[i] = Rekeyed(was, lines[i].Key);
+            }
+        }
+
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var line = lines[i];
+            var row = matched[i] ?? new FeedRow { Address = line.Key };
             row.Removed = null;
             // a feed found gone is asked again after a restart or an edit (spec 7.14.8)
             row.Gone = false;
@@ -191,6 +218,8 @@ public sealed class RssSource : SourceBase, ICountable
             _feeds.Add(new FeedState(line, row));
         }
 
+        // what a length kept in the store can belong to: a cover of a feed still kept, an enclosure of an item still kept
+        var used = new HashSet<string>(StringComparer.Ordinal);
         foreach (var row in rows.Values)
         {
             if (row.Removed is null)
@@ -202,32 +231,108 @@ public sealed class RssSource : SourceBase, ICountable
             {
                 Store.Forget(row.Address);
                 Logger.LogInformation("rss: {Address} was taken out of the settings over {Days} days ago; its items are forgotten", row.Address, RemovedKeptFor.TotalDays);
+                continue;
+            }
+
+            if (row.Data?.Image is { } image)
+            {
+                used.Add(image);
+            }
+        }
+
+        foreach (var feed in _feeds)
+        {
+            if (feed.Row.Data?.Image is { } image)
+            {
+                used.Add(image);
             }
         }
 
         var byAddress = _feeds.ToDictionary(f => f.Row.Address, StringComparer.Ordinal);
         foreach (var item in Store.Items())
         {
+            foreach (var enclosure in item.Head.Enclosures)
+            {
+                used.Add(enclosure.Url);
+            }
+
             if (byAddress.TryGetValue(item.Feed, out var feed))
             {
                 feed.Items.Add(item);
             }
         }
 
+        var unused = new List<string>();
         foreach (var length in Store.Lengths())
         {
-            _lengths[length.Url] = length;
+            if (!used.Contains(length.Url))
+            {
+                unused.Add(length.Url);
+                continue;
+            }
+
+            // a file found not there is asked again soon after a restart, as a feed found gone is; it stays hidden till then
+            _lengths[length.Url] = length.Dead ? length with { Failed = null } : length;
         }
+
+        // lengths of addresses nothing refers to any more (items pruned or forgotten, signed addresses that rotate): let go
+        if (unused.Count > 0)
+        {
+            Store.ForgetLengths(unused);
+            Logger.LogInformation("rss: let go of the lengths of {Count} files no item or cover refers to any more", unused.Count);
+        }
+    }
+
+    /// <summary>
+    /// The feed in the store, known by no line now, that <paramref name="key"/> is the new address of: where it moved
+    /// permanently, where its page led, or its own address with http and https swapped. The latest checked where more than one is.
+    /// </summary>
+    private static FeedRow? Successor(string key, IEnumerable<FeedRow> unclaimed)
+    {
+        var kin = Kin(key);
+        return unclaimed
+            .Where(r => new[] { r.Address, r.Current, r.MovedTo, r.FoundAt }.Any(a => a is not null && Kin(a) == kin))
+            .MaxBy(r => r.Checked ?? DateTimeOffset.MinValue);
+    }
+
+    /// <summary>An address as a feed's addresses are matched: without its scheme, so http and https are the same.</summary>
+    private static string? Kin(string address)
+        => Uri.TryCreate(address, UriKind.Absolute, out var uri) ? uri.Authority.ToLowerInvariant() + uri.PathAndQuery : null;
+
+    /// <summary>A feed in the store, and its items, known by a new address from now on; what pointed at that address put by.</summary>
+    private FeedRow Rekeyed(FeedRow was, string key)
+    {
+        var kin = Kin(key);
+        var row = was.WithAddress(key);
+        if (row.Current is { } current && Kin(current) == kin)
+        {
+            row.Current = null;
+        }
+
+        if (row.FoundAt is { } found && Kin(found) == kin)
+        {
+            row.FoundAt = null;
+        }
+
+        row.MovedTo = row.Current is { } still && row.FoundAt is null && !string.Equals(still, key, StringComparison.Ordinal) ? still : null;
+        Store.Rekey(was.Address, row);
+        Logger.LogInformation("rss: {Address} is the new address of {Was}; its kept items are kept under it", key, was.Address);
+        return row;
     }
 
     public override async ValueTask DisposeAsync()
     {
         await _stopping.CancelAsync().ConfigureAwait(false);
-        if (_loop is not null)
+        foreach (var loop in new[] { _loop, _probeLoop })
         {
+            if (loop is null)
+            {
+                continue;
+            }
+
             try
             {
-                await _loop.ConfigureAwait(false);
+                await loop.ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
@@ -242,6 +347,7 @@ public sealed class RssSource : SourceBase, ICountable
         _http?.Dispose();
         _store?.Dispose();
         _stopping.Dispose();
+        _probeWake.Dispose();
         await base.DisposeAsync().ConfigureAwait(false);
     }
 
@@ -251,8 +357,10 @@ public sealed class RssSource : SourceBase, ICountable
         {
             try
             {
-                await RefreshDueAsync(ct).ConfigureAwait(false);
-                await ProbePendingAsync(ct).ConfigureAwait(false);
+                if (await RefreshDueAsync(ct).ConfigureAwait(false) > 0)
+                {
+                    WakeProbes();
+                }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -274,10 +382,61 @@ public sealed class RssSource : SourceBase, ICountable
         }
     }
 
+    /// <summary>
+    /// The size probes' own loop (spec 7.14.6), apart from the feeds', so a long list of files or a host that does not
+    /// answer never holds up a read: a pass of at most <see cref="ProbesPerPass"/>, straight on to the next while there is
+    /// more, else a wait of a minute, or until a read brings new files.
+    /// </summary>
+    private async Task ProbeLoopAsync(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            var asked = 0;
+            try
+            {
+                asked = await ProbePendingAsync(ct, ProbesPerPass).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Logger.LogWarning(ex, "rss: a pass of size probes failed; trying again shortly");
+            }
+
+            if (asked < ProbesPerPass)
+            {
+                try
+                {
+                    await _probeWake.WaitAsync(TimeSpan.FromMinutes(1), ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    return;
+                }
+            }
+        }
+    }
+
+    private void WakeProbes()
+    {
+        try
+        {
+            if (_probeWake.CurrentCount == 0)
+            {
+                _probeWake.Release();
+            }
+        }
+        catch (SemaphoreFullException)
+        {
+        }
+    }
+
     // --- reading feeds -----------------------------------------------------------------------------------------------
 
     /// <summary>Reads every feed that is due (all of them with <paramref name="all"/>), a few at a time and two to a host.</summary>
-    internal async Task RefreshDueAsync(CancellationToken ct, bool all = false)
+    internal async Task<int> RefreshDueAsync(CancellationToken ct, bool all = false)
     {
         var now = Now;
         List<FeedState> due;
@@ -291,6 +450,8 @@ public sealed class RssSource : SourceBase, ICountable
         {
             SayHealth();
         }
+
+        return due.Count;
     }
 
     /// <summary>
@@ -555,6 +716,7 @@ public sealed class RssSource : SourceBase, ICountable
                 {
                     if (changed)
                     {
+                        AskAgainWhereChanged(existing.Head.Enclosures, head.Enclosures);
                         existing.Head = head;
                         existing.Body = body;
                         existing.Version++;
@@ -634,6 +796,24 @@ public sealed class RssSource : SourceBase, ICountable
         return pruned;
     }
 
+    /// <summary>
+    /// An enclosure the feed now lists with another length or type, whose probe failed or found no file: asked again at the
+    /// next pass, not after its backoff, since the publisher has changed it (a file listed before it reached the server, say).
+    /// </summary>
+    private void AskAgainWhereChanged(IReadOnlyList<FeedEnclosure> before, IReadOnlyList<FeedEnclosure> now)
+    {
+        foreach (var enclosure in now)
+        {
+            if (before.FirstOrDefault(b => b.Url == enclosure.Url) is { } was && was != enclosure
+                && _lengths.TryGetValue(enclosure.Url, out var known) && known.Length is null && known.Failed is not null)
+            {
+                var again = known with { Failed = null, Failures = 0 };
+                _lengths[enclosure.Url] = again;
+                Store.SaveLength(again);
+            }
+        }
+    }
+
     private static bool SameHead(FeedItem a, FeedItem b)
         => JsonSerializer.Serialize(a, FeedJson.Default.FeedItem) == JsonSerializer.Serialize(b, FeedJson.Default.FeedItem);
 
@@ -663,24 +843,25 @@ public sealed class RssSource : SourceBase, ICountable
 
     /// <summary>
     /// Asks the publisher for the length of every enclosure and cover not asked yet (spec 7.14.6), newest items first, a few at
-    /// a time and two to a host. Each answer is kept for good; one that failed is asked again an hour on.
+    /// a time and two to a host, at most <paramref name="most"/>. A length found is kept for good. A probe that failed, or
+    /// found no file there (404, 410: hidden meanwhile), is asked again after <see cref="ProbeAgain"/>. Returns how many were asked.
     /// </summary>
-    internal async Task ProbePendingAsync(CancellationToken ct, int? most = null)
+    internal async Task<int> ProbePendingAsync(CancellationToken ct, int? most = null)
     {
         if (!_settings.Enclosures)
         {
-            return;
+            return 0;
         }
 
         var now = Now;
-        var wanted = new List<(string Url, FeedState Feed, DateTimeOffset When)>();
+        var wanted = new List<(string Url, FeedState Feed, DateTimeOffset When, bool Cover)>();
         lock (_gate)
         {
             foreach (var feed in _feeds)
             {
                 if (feed.Row.Data?.Image is { } image)
                 {
-                    wanted.Add((image, feed, DateTimeOffset.MaxValue));
+                    wanted.Add((image, feed, DateTimeOffset.MaxValue, true));
                 }
 
                 foreach (var item in Visible(feed))
@@ -688,21 +869,24 @@ public sealed class RssSource : SourceBase, ICountable
                     var (episode, _, attachments) = FeedFiles.Sort(item.Head.Enclosures);
                     foreach (var enclosure in attachments.Prepend(episode).OfType<FeedEnclosure>())
                     {
-                        wanted.Add((enclosure.Url, feed, item.Head.Changed ?? item.FirstSeen));
+                        wanted.Add((enclosure.Url, feed, item.Head.Changed ?? item.FirstSeen, false));
                     }
                 }
             }
         }
 
         var pending = wanted
-            .Where(w => !_lengths.TryGetValue(w.Url, out var known) || known.Length is null && !known.Dead && (known.Failed is null || now - known.Failed > ProbeAgainAfter))
+            .Where(w => Uri.TryCreate(w.Url, UriKind.Absolute, out _))
+            .Where(w => !_lengths.TryGetValue(w.Url, out var known)
+                || known.Length is null && (known.Failed is not { } failed || now - failed >= ProbeAgain(known.Failures))
+                || w.Cover && known.Length is not null && now - Latest(known.Probed, known.Failed) >= CoverAgainAfter)
             .OrderByDescending(w => w.When)
             .DistinctBy(w => w.Url)
             .Take(most ?? int.MaxValue)
             .ToList();
         if (pending.Count == 0)
         {
-            return;
+            return 0;
         }
 
         Logger.LogDebug("rss: asking the length of {Count} files", pending.Count);
@@ -711,12 +895,15 @@ public sealed class RssSource : SourceBase, ICountable
             {
                 var (probed, final) = await Http.ProbeAsync(uri, ct).ConfigureAwait(false);
                 var at = Now;
+                var before = _lengths.TryGetValue(p.Url, out var known) ? known : null;
+                var failures = (before?.Failures ?? 0) + 1;
                 var row = probed.Length is { } length ? new LengthRow(p.Url, length, false, at, null)
-                    : probed.Dead ? new LengthRow(p.Url, null, true, at, null)
-                    : new LengthRow(p.Url, null, false, null, at);
-                if (probed.Problem is not null && !probed.Dead)
+                    : before?.Length is not null ? before with { Failed = at } // a cover asked again: the length known stands till the next try
+                    : probed.Dead ? new LengthRow(p.Url, null, true, at, at, failures)
+                    : new LengthRow(p.Url, null, false, null, at, failures);
+                if (probed.Problem is not null)
                 {
-                    Logger.LogDebug("rss: the length of {Url} could not be found ({Problem})", p.Url, probed.Problem);
+                    Logger.LogDebug("rss: the length of {Url} could not be found ({Problem}); asking again in {Wait}", p.Url, probed.Problem, ProbeAgain(failures));
                 }
 
                 if (probed.RangeIgnored)
@@ -738,9 +925,17 @@ public sealed class RssSource : SourceBase, ICountable
                 }
 
                 return true;
-            }, ct)
+            }, ct, RssHttp.Lane.Probes)
             : Task.FromResult(false))).ConfigureAwait(false);
+        return pending.Count;
     }
+
+    private static DateTimeOffset Latest(DateTimeOffset? a, DateTimeOffset? b)
+        => a is { } x && b is { } y ? (x > y ? x : y) : a ?? b ?? DateTimeOffset.MinValue;
+
+    /// <summary>How long after its last failure a probe that has failed so many times in a row is tried again: an hour, doubled for each failure after, a week at the most.</summary>
+    internal static TimeSpan ProbeAgain(int failures)
+        => TimeSpan.FromTicks(Math.Min(ProbeAgainAfter.Ticks << Math.Clamp(failures - 1, 0, 20), ProbeAgainAtMost.Ticks));
 
     private void RangeIgnored(Uri address, string url)
     {
@@ -1063,7 +1258,12 @@ public sealed class RssSource : SourceBase, ICountable
 
     // --- reading files -----------------------------------------------------------------------------------------------
 
-    /// <summary>A small file read whole when opened and kept in the cache (a cover; an enclosure from a host that ignores ranges).</summary>
+    /// <summary>
+    /// A small file read whole when opened and kept in the cache (a cover; an enclosure from a host that ignores ranges).
+    /// Where the answer's length is not the length listed (a cover replaced at its address, an episode uploaded again, an
+    /// ad-inserted variant), the length is corrected: the next open has the new length, and its own copy. This open stays at
+    /// the length the reader was told, so it may end short or cut off.
+    /// </summary>
     private async Task<IVfsFile> OpenWholeAsync(string url, long length, string path, CancellationToken ct)
     {
         if (length == 0)
@@ -1080,6 +1280,12 @@ public sealed class RssSource : SourceBase, ICountable
                 var status = followed.Response.StatusCode;
                 followed.Dispose();
                 throw Refused(status, path);
+            }
+
+            // the copy is keyed by its length, so the next open, at the corrected length, makes a copy of its own
+            if (followed.Response.Content.Headers.ContentLength is { } actual && actual != length)
+            {
+                Corrected(url, actual, length);
             }
 
             return await ResponseStream.OpenAsync(followed.Response, c).ConfigureAwait(false);
@@ -1180,7 +1386,7 @@ public sealed class RssSource : SourceBase, ICountable
         Store.SaveLength(row);
         lock (_gate)
         {
-            foreach (var feed in _feeds.Where(f => f.Items.Any(i => i.Head.Enclosures.Any(e => e.Url == url))))
+            foreach (var feed in _feeds.Where(f => f.Row.Data?.Image == url || f.Items.Any(i => i.Head.Enclosures.Any(e => e.Url == url))))
             {
                 Changed(feed);
             }

@@ -49,6 +49,29 @@ internal sealed class FeedRow
     public TimeSpan Interval { get; set; }
 
     public string? IntervalWhy { get; set; }
+
+    /// <summary>The same feed known by another address.</summary>
+    public FeedRow WithAddress(string address) => new()
+    {
+        Address = address,
+        Current = Current,
+        ETag = ETag,
+        LastModified = LastModified,
+        BodyHash = BodyHash,
+        Checked = Checked,
+        Result = Result,
+        Problem = Problem,
+        Failures = Failures,
+        NextDue = NextDue,
+        Gone = Gone,
+        MovedTo = MovedTo,
+        FoundAt = FoundAt,
+        Folder = Folder,
+        Data = Data,
+        Removed = Removed,
+        Interval = Interval,
+        IntervalWhy = IntervalWhy,
+    };
 }
 
 /// <summary>What the store keeps of an item: its names, when it was seen, and the item read (its body kept apart, compressed).</summary>
@@ -103,8 +126,11 @@ internal sealed class ItemRow
     }
 }
 
-/// <summary>What the size probe found of an enclosure's (or a cover's) address.</summary>
-internal sealed record LengthRow(string Url, long? Length, bool Dead, DateTimeOffset? Probed, DateTimeOffset? Failed);
+/// <summary>
+/// What the size probe found of an enclosure's (or a cover's) address: its length, or that it was not found (dead) or the
+/// probe failed, when that last happened, and how many times in a row, which sets when it is asked again.
+/// </summary>
+internal sealed record LengthRow(string Url, long? Length, bool Dead, DateTimeOffset? Probed, DateTimeOffset? Failed, int Failures = 0);
 
 /// <summary>
 /// The source's store (spec 7.14.5): <c>feeds.db</c>, SQLite, in the source's state folder (not its cache: what a feed has
@@ -114,7 +140,8 @@ internal sealed record LengthRow(string Url, long? Length, bool Dead, DateTimeOf
 /// </summary>
 internal sealed class FeedStore : IDisposable
 {
-    public const int Schema = 1;
+    /// <summary>1: the first. 2: lengths.failures, so a failed probe backs off.</summary>
+    public const int Schema = 2;
 
     private readonly SqliteConnection _db;
     private readonly object _gate = new();
@@ -145,7 +172,14 @@ internal sealed class FeedStore : IDisposable
                 left_at INTEGER, head TEXT NOT NULL, body BLOB, version INTEGER NOT NULL, md_length INTEGER NOT NULL DEFAULT -1,
                 md_signature TEXT, PRIMARY KEY (feed, key))
             """);
-        Run("CREATE TABLE IF NOT EXISTS lengths (url TEXT PRIMARY KEY, length INTEGER, dead INTEGER NOT NULL DEFAULT 0, probed INTEGER, failed INTEGER)");
+        Run("CREATE TABLE IF NOT EXISTS lengths (url TEXT PRIMARY KEY, length INTEGER, dead INTEGER NOT NULL DEFAULT 0, probed INTEGER, failed INTEGER, failures INTEGER NOT NULL DEFAULT 0)");
+        if (Scalar("SELECT 'yes' FROM pragma_table_info('lengths') WHERE name = 'failures'") is null)
+        {
+            // schema 1: a failure already kept counts as one
+            Run("ALTER TABLE lengths ADD COLUMN failures INTEGER NOT NULL DEFAULT 0");
+            Run("UPDATE lengths SET failures = 1 WHERE failed IS NOT NULL OR dead <> 0");
+        }
+
         Run($"INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', '{Schema}')");
     }
 
@@ -221,12 +255,12 @@ internal sealed class FeedStore : IDisposable
         lock (_gate)
         {
             using var command = _db.CreateCommand();
-            command.CommandText = "SELECT url, length, dead, probed, failed FROM lengths";
+            command.CommandText = "SELECT url, length, dead, probed, failed, failures FROM lengths";
             using var reader = command.ExecuteReader();
             var rows = new List<LengthRow>();
             while (reader.Read())
             {
-                rows.Add(new LengthRow(reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetInt64(1), reader.GetInt32(2) != 0, Time(reader, 3), Time(reader, 4)));
+                rows.Add(new LengthRow(reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetInt64(1), reader.GetInt32(2) != 0, Time(reader, 3), Time(reader, 4), reader.GetInt32(5)));
             }
 
             return rows;
@@ -237,32 +271,62 @@ internal sealed class FeedStore : IDisposable
     {
         lock (_gate)
         {
-            using var command = _db.CreateCommand();
-            command.CommandText = """
-                INSERT OR REPLACE INTO feeds (address, current, etag, modified, body_hash, checked, result, problem, failures, next_due, gone,
-                    moved_to, found_at, folder, data, removed, interval_ms, interval_why)
-                VALUES ($a, $c, $e, $m, $h, $ch, $r, $p, $f, $n, $g, $mv, $fa, $fo, $d, $rm, $i, $iw)
-                """;
-            Add(command, "$a", feed.Address);
-            Add(command, "$c", feed.Current);
-            Add(command, "$e", feed.ETag);
-            Add(command, "$m", feed.LastModified);
-            Add(command, "$h", feed.BodyHash);
-            Add(command, "$ch", Ms(feed.Checked));
-            Add(command, "$r", feed.Result);
-            Add(command, "$p", feed.Problem);
-            Add(command, "$f", feed.Failures);
-            Add(command, "$n", Ms(feed.NextDue));
-            Add(command, "$g", feed.Gone ? 1 : 0);
-            Add(command, "$mv", feed.MovedTo);
-            Add(command, "$fa", feed.FoundAt);
-            Add(command, "$fo", feed.Folder);
-            Add(command, "$d", feed.Data is null ? null : JsonSerializer.Serialize(feed.Data, FeedJson.Default.FeedData));
-            Add(command, "$rm", Ms(feed.Removed));
-            Add(command, "$i", (long)feed.Interval.TotalMilliseconds);
-            Add(command, "$iw", feed.IntervalWhy);
-            command.ExecuteNonQuery();
+            Save(feed, null);
         }
+    }
+
+    /// <summary>
+    /// A feed known until now by <paramref name="from"/> known from now on by <paramref name="feed"/>'s address, its items
+    /// with it, in one transaction: the settings' address was changed to where the feed moved.
+    /// </summary>
+    public void Rekey(string from, FeedRow feed)
+    {
+        lock (_gate)
+        {
+            using var transaction = _db.BeginTransaction();
+            foreach (var sql in new[] { "DELETE FROM items WHERE feed = $to", "UPDATE items SET feed = $to WHERE feed = $from", "DELETE FROM feeds WHERE address = $from" })
+            {
+                using var command = _db.CreateCommand();
+                command.Transaction = transaction;
+                command.CommandText = sql;
+                Add(command, "$from", from);
+                Add(command, "$to", feed.Address);
+                command.ExecuteNonQuery();
+            }
+
+            Save(feed, transaction);
+            transaction.Commit();
+        }
+    }
+
+    private void Save(FeedRow feed, SqliteTransaction? transaction)
+    {
+        using var command = _db.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            INSERT OR REPLACE INTO feeds (address, current, etag, modified, body_hash, checked, result, problem, failures, next_due, gone,
+                moved_to, found_at, folder, data, removed, interval_ms, interval_why)
+            VALUES ($a, $c, $e, $m, $h, $ch, $r, $p, $f, $n, $g, $mv, $fa, $fo, $d, $rm, $i, $iw)
+            """;
+        Add(command, "$a", feed.Address);
+        Add(command, "$c", feed.Current);
+        Add(command, "$e", feed.ETag);
+        Add(command, "$m", feed.LastModified);
+        Add(command, "$h", feed.BodyHash);
+        Add(command, "$ch", Ms(feed.Checked));
+        Add(command, "$r", feed.Result);
+        Add(command, "$p", feed.Problem);
+        Add(command, "$f", feed.Failures);
+        Add(command, "$n", Ms(feed.NextDue));
+        Add(command, "$g", feed.Gone ? 1 : 0);
+        Add(command, "$mv", feed.MovedTo);
+        Add(command, "$fa", feed.FoundAt);
+        Add(command, "$fo", feed.Folder);
+        Add(command, "$d", feed.Data is null ? null : JsonSerializer.Serialize(feed.Data, FeedJson.Default.FeedData));
+        Add(command, "$rm", Ms(feed.Removed));
+        Add(command, "$i", (long)feed.Interval.TotalMilliseconds);
+        Add(command, "$iw", feed.IntervalWhy);
+        command.ExecuteNonQuery();
     }
 
     /// <summary>Items written and deleted together, in one transaction.</summary>
@@ -326,17 +390,38 @@ internal sealed class FeedStore : IDisposable
         }
     }
 
+    /// <summary>The lengths of these addresses gone, in one transaction.</summary>
+    public void ForgetLengths(IEnumerable<string> urls)
+    {
+        lock (_gate)
+        {
+            using var transaction = _db.BeginTransaction();
+            using var command = _db.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = "DELETE FROM lengths WHERE url = $u";
+            var url = command.Parameters.Add("$u", SqliteType.Text);
+            foreach (var u in urls)
+            {
+                url.Value = u;
+                command.ExecuteNonQuery();
+            }
+
+            transaction.Commit();
+        }
+    }
+
     public void SaveLength(LengthRow row)
     {
         lock (_gate)
         {
             using var command = _db.CreateCommand();
-            command.CommandText = "INSERT OR REPLACE INTO lengths (url, length, dead, probed, failed) VALUES ($u, $l, $d, $p, $f)";
+            command.CommandText = "INSERT OR REPLACE INTO lengths (url, length, dead, probed, failed, failures) VALUES ($u, $l, $d, $p, $f, $n)";
             Add(command, "$u", row.Url);
             Add(command, "$l", row.Length);
             Add(command, "$d", row.Dead ? 1 : 0);
             Add(command, "$p", Ms(row.Probed));
             Add(command, "$f", Ms(row.Failed));
+            Add(command, "$n", row.Failures);
             command.ExecuteNonQuery();
         }
     }
